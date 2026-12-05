@@ -50,6 +50,9 @@ const INPUT_WIFI: u8 = 2;
 /// relayed through its `cors-proxy`.
 static STREAM_RELAY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// `id` of a cors-proxy URL that relays an audio stream (answered without chunking).
+pub const STREAM_RELAY_ID: &str = "stream";
+
 pub fn set_stream_relay(base: &str) {
     let _ = STREAM_RELAY.set(base.trim_end_matches('/').to_string());
 }

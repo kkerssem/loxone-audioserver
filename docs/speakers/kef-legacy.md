@@ -37,6 +37,7 @@ Description: `GET :8080/description.xml`. Control URLs: `/AVTransport/ctrl`, `/R
 |--------|-----------|--------|
 | `SetAVTransportURI` + `Play` | Plays an HTTP stream (MP3 live radio checked) within about 1.5 s | Verified |
 | `SetAVTransportURI` with an **HTTPS** URL | HTTP 500 "Invalid Args Value": the LSX cannot fetch HTTPS. The same stream relayed as plain (chunked) HTTP plays | Verified |
+| FLAC | Plays 16-bit/44.1 kHz and 24-bit/96 kHz, as a file and as an endless stream (length unknown, ends when the connection closes; also with an HTTP/1.0 status line). A FLAC stream sent **chunked** fails with `ERROR_OCCURRED`; chunked MP3 plays | Verified with test tones |
 | `GetTransportInfo` | `PLAYING`, `STOPPED`, `NO_MEDIA_PRESENT`; `ERROR_OCCURRED` when the stream refused it (HTTP 403 from the radio server) | Verified |
 | `GetPositionInfo` | Running `RelTime`, no duration for live radio; `TrackMetaData` echoes the DIDL-Lite sent with the URL (title only; the stream's own song titles do not show) | Verified |
 | `Pause` on live radio | HTTP 500 "Action Failed"; keeps playing | Verified |
@@ -50,7 +51,7 @@ Other apps use the renderer too: Roon had left its own `NextURI` (a FLAC URL) on
 
 - **Status:** registers `30` and `25` in one burst give power, input, volume and mute. On Wi-Fi, `GetTransportInfo` and `GetPositionInfo` give the transport state and title.
 - **Radio:** on a zone with no `cast_device_id`, a TuneIn or custom station, or a URL, plays on the speaker itself (`plays_streams`):
-  1. The station is resolved to a fresh stream URL. An HTTPS URL, which most TuneIn streams are, is relayed through our own 7091 `cors-proxy` as plain HTTP.
+  1. The station is resolved to a fresh stream URL. An HTTPS URL, which most TuneIn streams are, is relayed through our own 7091 `cors-proxy` as plain HTTP. The relay answers it the Icecast way (HTTP/1.0, no chunking, the body ends when the connection closes), because the LSX refuses a chunked FLAC stream.
   2. The speaker is woken into Wi-Fi.
   3. `SetAVTransportURI` + `Play` are sent, again while the woken speaker has not started.
 
