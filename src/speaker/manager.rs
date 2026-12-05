@@ -324,20 +324,54 @@ struct ZoneTask {
     fast_until: Option<Instant>,
 }
 
+/// Volume steps already waiting behind `command` replace it: only the last level matters, and
+/// sending each step to a slow speaker (a KEF LSX takes a new connection per write) made quick
+/// button presses lag by seconds. Returns the command to run and the first queued command
+/// that is not a volume step, which keeps its place and runs next.
+fn merge_volume_steps(
+    command: SpeakerCommand,
+    commands: &mut mpsc::Receiver<SpeakerCommand>,
+) -> (SpeakerCommand, Option<SpeakerCommand>) {
+    if !matches!(command, SpeakerCommand::SetVolume(_)) {
+        return (command, None);
+    }
+    let mut latest = command;
+    while let Ok(next) = commands.try_recv() {
+        match next {
+            SpeakerCommand::SetVolume(_) => latest = next,
+            other => return (latest, Some(other)),
+        }
+    }
+    (latest, None)
+}
+
 impl ZoneTask {
     async fn run(mut self, mut commands: mpsc::Receiver<SpeakerCommand>) {
         let shared = Arc::clone(&self.shared);
+        let mut poll = true;
+        // A command taken from the queue while merging volume steps, run next.
+        let mut queued: Option<SpeakerCommand> = None;
         loop {
-            if !self.poll().await {
+            if poll && !self.poll().await {
                 return;
             }
-            tokio::select! {
-                _ = tokio::time::sleep(self.next_wait()) => {}
-                _ = shared.refresh.notified() => {}
-                command = commands.recv() => {
-                    let Some(command) = command else { return };
-                    self.execute(command).await;
-                }
+            poll = true;
+            let command = match queued.take() {
+                Some(command) => Some(command),
+                None => tokio::select! {
+                    _ = tokio::time::sleep(self.next_wait()) => None,
+                    _ = shared.refresh.notified() => None,
+                    command = commands.recv() => match command {
+                        Some(command) => Some(command),
+                        None => return,
+                    },
+                },
+            };
+            if let Some(command) = command {
+                let (command, next) = merge_volume_steps(command, &mut commands);
+                queued = next;
+                // A volume change or seek polls once itself; no second poll right after.
+                poll = !self.execute(command).await;
             }
         }
     }
@@ -391,7 +425,8 @@ impl ZoneTask {
                 .is_ok()
     }
 
-    async fn execute(&mut self, command: SpeakerCommand) {
+    /// Run a command; returns whether it already polled the speaker afterwards.
+    async fn execute(&mut self, command: SpeakerCommand) -> bool {
         // A backend may need longer than a poll (e.g. a speaker whose server stalls); cancelling
         // a command early can leave it half done on the speaker.
         let timeout = self
@@ -412,7 +447,8 @@ impl ZoneTask {
         }
         match result {
             Err(e) => {
-                warn!(player_id = self.player_id, ?command, error = %e, "speaker command failed")
+                warn!(player_id = self.player_id, ?command, error = %e, "speaker command failed");
+                false
             }
             // A volume change or seek needs no settle polling (a slider drag would otherwise
             // keep the speaker busy); one re-poll shows the new level or position.
@@ -423,6 +459,7 @@ impl ZoneTask {
                 ) =>
             {
                 self.poll().await;
+                true
             }
             Ok(()) => {
                 // Play / pause / power: the speaker reports the new state a moment late.
@@ -430,6 +467,7 @@ impl ZoneTask {
                 if command == SpeakerCommand::Power(true) {
                     self.wait_until_on().await;
                 }
+                false
             }
         }
     }
@@ -602,6 +640,54 @@ mod tests {
         assert!(manager
             .first_speaker_preferring(|_| false, |_| true)
             .is_none());
+    }
+
+    #[tokio::test]
+    async fn quick_volume_presses_reach_a_slow_speaker_as_one_step() {
+        let fake = FakeSpeaker::with_status(SpeakerStatus::default());
+        *fake.volume_delay.lock().unwrap() = Duration::from_millis(150);
+        let (tx, mut rx) = mpsc::channel(32);
+        let mut manager = SpeakerManager::with_connector(tx, fake::connector(&fake), fast());
+        manager.sync(&[target(1, "lsx")]);
+        next_status(&mut rx).await;
+
+        // Five presses while the first is still being sent.
+        for level in 21..=25 {
+            manager
+                .command(1, SpeakerCommand::SetVolume(level))
+                .unwrap();
+        }
+        status_matching(&mut rx, |s| s.volume == 25).await;
+        // The presses waiting in the queue are sent as one: all five at once, or the first
+        // and then the rest, depending on when the zone task takes the first.
+        let sent = fake.commands();
+        assert_eq!(sent.last(), Some(&SpeakerCommand::SetVolume(25)));
+        assert!(sent.len() <= 2, "{sent:?}");
+    }
+
+    #[test]
+    fn queued_volume_steps_merge_into_the_last() {
+        let (tx, mut rx) = mpsc::channel(16);
+        for command in [
+            SpeakerCommand::SetVolume(11),
+            SpeakerCommand::SetVolume(12),
+            SpeakerCommand::Play,
+            SpeakerCommand::SetVolume(13),
+        ] {
+            tx.try_send(command).unwrap();
+        }
+        // Steps 10..12 become 12; Play keeps its place after it.
+        let (run, next) = merge_volume_steps(SpeakerCommand::SetVolume(10), &mut rx);
+        assert_eq!(run, SpeakerCommand::SetVolume(12));
+        assert_eq!(next, Some(SpeakerCommand::Play));
+        // The step after Play is not merged into anything before it.
+        assert_eq!(rx.try_recv().unwrap(), SpeakerCommand::SetVolume(13));
+
+        // Other commands are never merged.
+        tx.try_send(SpeakerCommand::SetVolume(20)).unwrap();
+        let (run, next) = merge_volume_steps(SpeakerCommand::Pause, &mut rx);
+        assert_eq!((run, next), (SpeakerCommand::Pause, None));
+        assert_eq!(rx.try_recv().unwrap(), SpeakerCommand::SetVolume(20));
     }
 
     #[tokio::test]

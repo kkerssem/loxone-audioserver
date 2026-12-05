@@ -26,7 +26,8 @@ The speakers advertise only `_airplay._tcp`, with TXT `manufacturer=KEF`, `model
 | `31` transport | Read: `128` paused, `129` playing, `132` stopped. Write `129` play/pause, `130` next, `131` previous | Read verified; not used |
 
 - **One client at a time.** A second connection is refused while one is open (Verified). The KEF Control app needs that slot too, so the audioserver opens a connection per burst of requests and closes it right away. It retries a refused connect for up to 3 s.
-- **Opening a connection takes about 1 s**; a request on an open one takes about 0.1 s (Verified).
+- **Connecting takes about 0.02 s and a request about 0.05–0.1 s, but after a connection is closed the port refuses a new one for about 0.13 s** (Verified, 2026-12-05). Back-to-back bursts therefore retry the connect every 50 ms; with the 300 ms pause used earlier a volume step plus its status poll took about 1.1 s, now about 0.5 s.
+- **Volume presses are merged**: steps still waiting while one is being sent go out as one (the last level), for every speaker ([`merge_volume_steps`](../../src/speaker/manager.rs)), so quick presses in the Loxone App no longer queue up seconds of writes.
 - **Standby and wake.** Writing the off bit puts the speaker in standby after about 10 s. Writing the source byte without it (any input) wakes it after about 10 s. The speaker answers on 50001, and UPnP stays up, while in standby (Verified). Keep the timer and R/L bits when writing.
 
 ## UPnP MediaRenderer (port 8080)
