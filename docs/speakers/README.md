@@ -34,6 +34,30 @@ The local network APIs the audioserver uses to control speakers. They are all un
 - **Speakers report changes late.** After a volume step or a toggle, take the commanded value as current for a few seconds.
 - **Never log or commit** stream URLs (Qobuz URLs are signed with the account id), account names, serials, MAC or home network addresses. Sanitize captures before adding them to [`tests/fixtures/speakers/`](../../tests/fixtures/speakers/).
 
+## UPnP renderers
+
+All four speakers announce a UPnP MediaRenderer (SSDP `urn:schemas-upnp-org:device:MediaRenderer:1`) with AVTransport, RenderingControl and ConnectionManager: the LS60, Mu-so and Beoplay M3 on GUPnP, the LSX on KEF's own KnOS stack. The audioserver uses UPnP for the LSX only; the other speakers play radio from the Loxone App through Google Cast. Probed 2026-12-05 by sending `SetAVTransportURI` + `Play` and watching `GetTransportInfo` for 8 s:
+
+| Stream | Mu-so | Beoplay M3 | LSX | LS60 |
+|--------|-------|------------|-----|------|
+| Formats in `GetProtocolInfo` (http-get) | 76 | 68 | 28 | 82 |
+| MP3, HTTP | Plays | Plays | Plays | Radio Paradise direct: connection closed on `SetAVTransportURI`. The same stream through our relay: plays |
+| MP3, HTTPS | Plays | Plays | No: "Invalid Args Value" | Direct: connection closed; through the relay not tried |
+| AAC, HTTPS (`audio/aac`) | Plays | No: "Illegal MIME-type" | No (HTTPS) | Direct: connection closed |
+| HLS (`.m3u8`) | No: "Illegal MIME-type" | No: "Illegal MIME-type" | Not tried | Direct: connection closed |
+| Ogg FLAC (Radio Paradise `/flac`) | Plays | No: "Illegal MIME-type" | No: never starts | Direct: connection closed |
+| FLAC sent chunked | No: stays `TRANSITIONING` | Not tried | No: `ERROR_OCCURRED` | Not tried |
+| FLAC served as `audio/x-flac` | | Plays (refused as `audio/flac`) | | |
+| FLAC from a LAN web server, with and without a length | | | | Plays (it sends `HEAD`, then `GET`) |
+
+What this shows:
+- **The renderers differ a lot**, and `GetProtocolInfo` is a first filter, not a promise: the LSX lists `audio/ogg` and still cannot play Ogg FLAC.
+- **The Beoplay M3 checks the `Content-Type` the stream's server sends** against its list and ignores the MIME type in the DIDL: the same FLAC file is refused as `audio/flac` and plays as `audio/x-flac`. Its list has `audio/x-flac`, ADTS / MP4 AAC, MP3, WAV and AIFF, no Ogg and no playlists. A relay that sets an accepted `Content-Type` could open more streams to it.
+- **No renderer takes HLS**; Cast does.
+- **Chunked FLAC fails on the Mu-so too**, so relays answer without chunking ([kef-legacy.md](kef-legacy.md)).
+- **The LS60's renderer (Rygel) works, but not with the internet radio URLs tried directly.** For Radio Paradise and Apple's HLS test stream it closes the connection on `SetAVTransportURI` (with and without DIDL), while a FLAC file or a length-less FLAC stream from a LAN web server plays, and so does Radio Paradise's MP3 stream through the audioserver's relay (`/cors-proxy/stream`). It checks a URL with `HEAD` before playing. Why the direct radio URLs fail (their server's answer, or fetching from the internet itself) is not known yet; through the relay it plays. Reviews mention DLNA from JRiver working on the LS60.
+- **Compared with Cast**: Cast takes HTTPS and HLS on every Cast speaker and says when another app takes over, but needs a separate device id per zone (`cast_device_id`). A UPnP renderer is on the speaker's own address, so it could be matched to the zone's speaker automatically, and it could carry voice messages to the LSX, which has no Cast (untested). The Beoplay M3 has Cast as well (`googlecast` is among its sources).
+
 ## Checking a real speaker
 
 Read-only status check from a terminal with local-network access:
