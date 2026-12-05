@@ -209,7 +209,7 @@ fn cast_binding(
     label: &str,
 ) -> CastBinding {
     let Some(id) = non_blank(&player.cast_device_id) else {
-        return CastBinding::None("none (radio and voice messages need cast_device_id)");
+        return CastBinding::None("none (voice messages need cast_device_id; radio too, unless the speaker plays it, as a KEF LSX does)");
     };
     let device = input
         .cast_devices

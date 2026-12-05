@@ -4,15 +4,17 @@
 
 use crate::{
     cast::CastPlaybackManager,
+    config::ZoneConfig,
     loxone_config::ZoneDescriptor,
     player_state::Playerid,
     radio::is_radio_audiopath,
     remote::IoCommand,
-    speaker::SpeakerManager,
+    speaker::{SpeakerCommand, SpeakerManager},
     zone_registry::{PlaybackSource, ZoneRegistry, ZoneUpdate},
     zone_transport::VolumeStep,
     zone_volume,
 };
+use std::sync::Arc;
 use tokio::sync::broadcast;
 use tracing::{debug, warn};
 
@@ -36,6 +38,24 @@ pub(crate) async fn handle_transport(
 
     if let IoCommand::Play(_, Some(opts)) = &cmd {
         if is_radio_audiopath(&opts.id) {
+            if speaker_plays_radio(playerid, speaker_manager) {
+                // The speaker plays the station itself (no Cast device): its polls show it.
+                if cast_manager.zone_is_radio(playerid.0) {
+                    cast_manager.stop_zone(playerid).await.ok();
+                    cast::release_cast_zone(
+                        playerid,
+                        registry,
+                        zones,
+                        audioserver_serial,
+                        cover_proxy_base,
+                        events,
+                    );
+                }
+                let media = serde_json::json!({ "audiopath": opts.id });
+                speaker_manager
+                    .command(playerid.0, SpeakerCommand::PlayStation(Arc::new(media)))?;
+                return Ok(());
+            }
             cast_manager.stop_zone(playerid).await.ok();
             let _ = registry.apply(ZoneUpdate::SetSource {
                 player_id: playerid,
@@ -44,7 +64,22 @@ pub(crate) async fn handle_transport(
                 },
             });
             let zone_name = cast::zone_name_for(zones, playerid.0);
-            let state = cast_manager.play_radio(playerid, &opts.id, zones).await?;
+            let state = match cast_manager.play_radio(playerid, &opts.id, zones).await {
+                Ok(state) => state,
+                Err(e) => {
+                    // Not playing after all: give the zone back, or the speaker's own
+                    // playback would stay hidden behind a Cast session that never started.
+                    cast::release_cast_zone(
+                        playerid,
+                        registry,
+                        zones,
+                        audioserver_serial,
+                        cover_proxy_base,
+                        events,
+                    );
+                    return Err(e);
+                }
+            };
             cast::fanout_cast_radio_state(
                 registry,
                 state,
@@ -202,6 +237,21 @@ fn volume_target(step: VolumeStep, stored: Option<u8>) -> u8 {
     .clamp(0, 100) as u8
 }
 
+/// Whether radio for this zone plays on its speaker rather than a Cast device: the speaker
+/// plays streams itself and the zone has no Cast device configured.
+fn speaker_plays_radio(playerid: Playerid, speaker_manager: &SpeakerManager) -> bool {
+    if !speaker_manager
+        .kind(playerid.0)
+        .is_some_and(|kind| kind.plays_streams())
+    {
+        return false;
+    }
+    !ZoneConfig::get()
+        .players
+        .iter()
+        .any(|p| p.player_id == playerid.0 && p.is_cast_configured())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -293,5 +343,115 @@ mod tests {
             volume_target(VolumeStep::Delta(1), None),
             zone_volume::DEFAULT_FALLBACK_LEVEL + 1
         );
+    }
+
+    fn radio_play(player: usize, id: &str) -> IoCommand {
+        IoCommand::Play(
+            Playerid(player),
+            Some(PlayOpts {
+                id: id.into(),
+                session_token: String::new(),
+            }),
+        )
+    }
+
+    #[test]
+    fn a_failed_cast_radio_play_gives_the_zone_back() {
+        // No cast_device_id: the Cast play fails, and the zone must not stay Cast-owned
+        // (that would hide the speaker's own playback).
+        AudioserverConfigFile::with_test_cache(AudioserverConfigFile::default(), || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async {
+                let (events, _rx) = broadcast::channel(8);
+                let mut registry = ZoneRegistry::new();
+                let (cast_tx, _cast_rx) = mpsc::channel(4);
+                let mut cast_manager = CastPlaybackManager::new(cast_tx);
+                let (speaker_tx, _speaker_rx) = mpsc::channel(4);
+                let speaker_manager = SpeakerManager::new(speaker_tx);
+                let result = handle_transport(
+                    radio_play(3, "radio://example.org/live"),
+                    &[],
+                    "504F94000002",
+                    &events,
+                    "http://127.0.0.1:7091",
+                    &mut cast_manager,
+                    &speaker_manager,
+                    &mut registry,
+                )
+                .await;
+                assert!(result.is_err());
+                assert!(!registry.is_cast_owned(Playerid(3)));
+            });
+        });
+    }
+
+    #[tokio::test]
+    async fn radio_on_a_stream_playing_speaker_without_cast_goes_to_the_speaker() {
+        use crate::speaker::{
+            binding::ZoneSpeakerTarget, fake, fake::FakeSpeaker, manager::PollTiming, SpeakerKind,
+            SpeakerStatus,
+        };
+        use std::time::Duration;
+
+        let _config = AudioserverConfigFile::lock_for_test();
+        let fake_speaker = FakeSpeaker::with_status(SpeakerStatus::default());
+        let (tx, mut rx) = mpsc::channel(16);
+        let mut manager = SpeakerManager::with_connector(
+            tx,
+            fake::connector(&fake_speaker),
+            PollTiming {
+                playing: Duration::from_millis(20),
+                idle: Duration::from_millis(20),
+                after_command: Duration::from_millis(20),
+                after_command_window: Duration::from_millis(100),
+                request_timeout: Duration::from_millis(200),
+                failures_until_unreachable: 3,
+                wake_timeout: Duration::from_secs(2),
+            },
+        );
+        manager.sync(&[ZoneSpeakerTarget {
+            player_id: 5,
+            speaker_id: "lsx".into(),
+            kind: SpeakerKind::KefLegacy,
+            host: "10.0.0.9".into(),
+        }]);
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (events, _events_rx) = broadcast::channel(8);
+        let mut registry = ZoneRegistry::new();
+        let (cast_tx, _cast_rx) = mpsc::channel(4);
+        let mut cast_manager = CastPlaybackManager::new(cast_tx);
+        handle_transport(
+            radio_play(5, "tunein:station:s2611"),
+            &[],
+            "504F94000002",
+            &events,
+            "http://127.0.0.1:7091",
+            &mut cast_manager,
+            &manager,
+            &mut registry,
+        )
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while fake_speaker.commands().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            fake_speaker.commands(),
+            [SpeakerCommand::PlayStation(Arc::new(
+                serde_json::json!({"audiopath": "tunein:station:s2611"})
+            ))]
+        );
+        assert!(!registry.is_cast_owned(Playerid(5)));
     }
 }

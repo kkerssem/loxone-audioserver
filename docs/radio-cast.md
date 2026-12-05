@@ -86,9 +86,12 @@ Implementation: [`cast/matcher.rs`](../src/cast/matcher.rs)
 | Mapping | Radio |
 |---------|-------|
 | `cast_device_id` set (e.g. Beoplay M3, Mu-so Qb 2) | Yes |
-| No `cast_device_id` | **Offline** (idle until mapped) |
+| No `cast_device_id`, speaker `kef_legacy` (KEF LSX) | Yes, on the speaker over UPnP |
+| No `cast_device_id`, any other speaker | **Offline** (idle until mapped) |
 
 If `cast_device_id` is configured but the speaker is not on LAN, playback fails immediately (no fallback to other discovery methods).
+
+A zone without `cast_device_id` whose speaker plays streams itself (a first-generation KEF LSX, `kef_legacy`) plays radio on that speaker over UPnP instead. See [speakers/kef-legacy.md](speakers/kef-legacy.md). A Cast play that fails no longer leaves the zone marked as Cast radio.
 
 ## Cast remote sync
 

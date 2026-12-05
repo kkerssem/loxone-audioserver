@@ -7,7 +7,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 | KEF W2 (LS60 Wireless, LSX II, LS50 Wireless II), Naim Mu-so 2nd gen | StreamUnlimited, HTTP port 80 | [streamunlimited.md](streamunlimited.md) | `kef_stream800`, `naim_stream800` in [`stream800.rs`](../../src/speaker/stream800.rs) |
 | Naim Mu-so 2nd gen | Naim REST, HTTP port 15081 | [naim.md](naim.md) | `naim_stream800` |
 | Bang & Olufsen BeoLink / ASE (Beoplay M3, A6, M5, A9 2nd gen) | BeoNetRemote, HTTP port 8080 | [beo.md](beo.md) | `beo` in [`beo.rs`](../../src/speaker/beo.rs) |
-| KEF first generation (LSX, LS50 Wireless) | Binary protocol, TCP port 50001 | [below](#kef-first-generation) | `kef_legacy`: discovered, not implemented |
+| KEF first generation (LSX, LS50 Wireless) | Binary protocol on TCP 50001, UPnP MediaRenderer on 8080 | [kef-legacy.md](kef-legacy.md) | `kef_legacy` in [`kef_legacy.rs`](../../src/speaker/kef_legacy.rs) |
 
 ## Comparison
 
@@ -43,7 +43,3 @@ STREAM800_LIVE=<ip>:kef cargo test live_status -- --ignored --nocapture
 ```
 
 (`:naim` for a Mu-so.)
-
-## KEF first generation
-
-The LSX and LS50 Wireless (first generation) advertise only `_airplay._tcp`, with TXT `manufacturer=KEF`, `model=LSX` or `LS50W` and `deviceid=<MAC>` (the stable id). Discovery confirms them by opening TCP port 50001, where they speak a binary control protocol (documented by aiokef). The audioserver discovers and binds them, but has no backend for them yet.

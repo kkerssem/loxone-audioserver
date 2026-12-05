@@ -1,0 +1,58 @@
+# KEF first generation (LSX, LS50 Wireless)
+
+The first-generation KEF wireless speakers have no Google Cast and no StreamUnlimited API. They offer two local APIs, and the audioserver uses both:
+- the binary control protocol on **TCP 50001**, the one the KEF Control app uses
+- a **UPnP MediaRenderer** on port 8080
+
+Our checks were on a **KEF LSX** (AirPlay `fv=p20.5202205110…`) in December 2026. The control protocol comes from [aiokef](https://github.com/basnijholt/aiokef); what we confirmed on the LSX is marked **Verified**.
+
+Implementation: [`src/speaker/kef_legacy.rs`](../../src/speaker/kef_legacy.rs) (`kef_legacy`). Fixture: [`lsx_upnp_position_playing.xml`](../../tests/fixtures/speakers/lsx_upnp_position_playing.xml).
+
+## Discovery
+
+The speakers advertise only `_airplay._tcp`, with TXT `manufacturer=KEF`, `model=LSX` or `LS50W`, and `deviceid=<MAC>` (the stable id). Discovery confirms a speaker by opening TCP 50001. The UPnP renderer also answers SSDP (`urn:schemas-upnp-org:device:MediaRenderer:1`, server `KnOS/3.2 UPnP/1.0 DMP/3.5`), but the audioserver does not use SSDP: port 8080 on the same host is enough.
+
+## Control protocol (TCP 50001)
+
+| Message | Bytes | Reply | Status |
+|---------|-------|-------|--------|
+| Read a register | `47 <reg> 80` | `52 <reg> 81 <value> <checksum>` | Verified |
+| Write a register | `53 <reg> 81 <value>` | `52 11 ff` | Verified |
+
+| Register | Value | Status |
+|----------|-------|--------|
+| `30` source | Low nibble: input (Wi-Fi `2`, Bluetooth `9` / `15`, Aux `10`, Optical `11`, USB `12`). `+16` / `+32`: standby timer 60 min / never (none: 20 min). `+64`: speakers swapped (R/L). `+128`: off (standby) | Verified for Wi-Fi, R/L, on/off |
+| `25` volume | 0–100; `+128` muted | Verified (read) |
+| `31` transport | Read: `128` paused, `129` playing, `132` stopped. Write `129` play/pause, `130` next, `131` previous | Read verified; not used |
+
+- **One client at a time.** A second connection is refused while one is open (Verified). The KEF Control app needs that slot too, so the audioserver opens a connection per burst of requests and closes it right away. It retries a refused connect for up to 3 s.
+- **Opening a connection takes about 1 s**; a request on an open one takes about 0.1 s (Verified).
+- **Standby and wake.** Writing the off bit puts the speaker in standby after about 10 s. Writing the source byte without it (any input) wakes it after about 10 s. The speaker answers on 50001, and UPnP stays up, while in standby (Verified). Keep the timer and R/L bits when writing.
+
+## UPnP MediaRenderer (port 8080)
+
+Description: `GET :8080/description.xml`. Control URLs: `/AVTransport/ctrl`, `/RenderingControl/ctrl`, `/ConnectionManager/ctrl`, plus Tencent's `QPlay`.
+
+| Action | Behaviour | Status |
+|--------|-----------|--------|
+| `SetAVTransportURI` + `Play` | Plays an HTTP stream (MP3 live radio checked) within about 1.5 s | Verified |
+| `GetTransportInfo` | `PLAYING`, `STOPPED`, `NO_MEDIA_PRESENT`; `ERROR_OCCURRED` when the stream refused it (HTTP 403 from the radio server) | Verified |
+| `GetPositionInfo` | Running `RelTime`, no duration for live radio; `TrackMetaData` echoes the DIDL-Lite sent with the URL (title only; the stream's own song titles do not show) | Verified |
+| `Pause` on live radio | HTTP 500 "Action Failed"; keeps playing | Verified |
+| `Play` after a refused `Pause` | Restarts the stream | Verified |
+| `Stop` | `STOPPED`; the URI stays set | Verified |
+| `GetVolume` (RenderingControl) | Same level as register `25` | Verified |
+
+Other apps use the renderer too: Roon had left its own `NextURI` (a FLAC URL) on it.
+
+## What the audioserver does
+
+- **Status:** registers `30` and `25` in one burst give power, input, volume and mute. On Wi-Fi, `GetTransportInfo` and `GetPositionInfo` give the transport state and title.
+- **Radio:** on a zone with no `cast_device_id`, a TuneIn or custom station, or a URL, plays on the speaker itself (`plays_streams`):
+  1. The station is resolved to a fresh stream URL.
+  2. The speaker is woken into Wi-Fi.
+  3. `SetAVTransportURI` + `Play` are sent, again while the woken speaker has not started.
+
+  The zone shows the station's name and cover. Its audiopath stays `tunein:station:…`, so room favorites, the last played item and Play from standby work as for Cast radio.
+- **Pause** on that radio sends `Stop`. The zone shows it as paused, and Play restarts it. After standby, Play loads the stream again.
+- **Not yet:** voice messages, and showing what the KEF Stream app, AirPlay or Spotify plays. Those don't go through this UPnP renderer as far as we know; this is unchecked.
