@@ -53,6 +53,9 @@ const STATE_REREAD_DELAY: Duration = Duration::from_millis(300);
 /// One request of a command. A sleeping speaker answers slowly (a Mu-so's port 15081 took 3 s
 /// on 2026-11-21), past the poll timeout, so a command waits longer.
 const COMMAND_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// A `getRows` page: a KEF fetches a Qobuz search from airable's servers, and a fresh track
+/// search took 2.3 s (LS60, 2026-12-05), past the client's default.
+const BROWSE_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// How a stream play waits for a speaker it had to wake first.
 #[derive(Clone, Copy, Debug)]
@@ -223,6 +226,7 @@ impl Stream800 {
         let body: Value = self
             .http
             .get(&url)
+            .timeout(BROWSE_REQUEST_TIMEOUT)
             .query(&[
                 ("path", path),
                 ("roles", "@all"),
@@ -1152,7 +1156,15 @@ impl SpeakerBackend for Stream800 {
         Ok(())
     }
 
+    /// A KEF browses Qobuz under its airable service: the `qobuz:/…` folders the audioserver
+    /// asks for are turned into its own ([`crate::qobuz::kef_browse_path`]).
     async fn browse(&self, path: &str, start: usize, count: usize) -> Result<ServiceRows> {
+        if self.vendor == Vendor::Kef && path.starts_with("qobuz:") {
+            let base = self.airable_base().await?;
+            let folder = crate::qobuz::kef_browse_path(path, &base)
+                .with_context(|| format!("no kef folder for {path}"))?;
+            return self.get_rows(&folder, start, count).await;
+        }
         self.get_rows(path, start, count).await
     }
 
@@ -2126,6 +2138,35 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn a_kef_browses_qobuz_under_its_airable_service() {
+            let base = "airable:https://1000000000.airable.io";
+            let albums = format!("{base}/qobuz/favorites/albums");
+            let (fake, router) = getdata_router(&fake_with(&[
+                (
+                    "rows:airable:",
+                    json!([{"title": "Qobuz", "path": format!("{base}/qobuz")}]),
+                ),
+                (
+                    format!("rows:{albums}").as_str(),
+                    json!([{"type": "container", "title": "Dummy",
+                            "path": format!("{base}/id/qobuz/album/0004228285532")}]),
+                ),
+            ]));
+            let addr = serve(fake, router.route("/api/getRows", get(get_rows))).await;
+            let kef = kef_on(&addr);
+            let page = kef
+                .browse("qobuz:/user/favourites/albums", 0, 10)
+                .await
+                .unwrap();
+            assert_eq!(page.total, 1);
+            assert_eq!(page.rows[0]["title"], "Dummy");
+            // Its own folders, from its rows, go as they are.
+            assert_eq!(kef.browse(&albums, 0, 10).await.unwrap().total, 1);
+            let err = kef.browse("qobuz:/featured/", 0, 10).await.unwrap_err();
+            assert!(err.to_string().contains("no kef folder"), "{err}");
+        }
+
+        #[tokio::test]
         async fn a_kef_without_qobuz_says_so() {
             let (fake, router) = getdata_router(&fake_with(&[(
                 "rows:airable:",
@@ -2671,6 +2712,54 @@ mod tests {
         };
         let status = Stream800::new(host, vendor).status().await.unwrap();
         println!("{status:#?}");
+    }
+
+    /// Browses Qobuz on a real speaker the way the Loxone App's home folders and search do
+    /// (read-only): `STREAM800_QOBUZ=<host>:kef|naim [STREAM800_QOBUZ_QUERY=<text>] cargo test
+    /// live_qobuz_folders -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs a real speaker on the LAN"]
+    async fn live_qobuz_folders() {
+        let spec = std::env::var("STREAM800_QOBUZ").expect("STREAM800_QOBUZ=host:kef|naim");
+        let (host, vendor) = spec.split_once(':').expect("host:vendor");
+        let vendor = if vendor == "naim" {
+            Vendor::Naim
+        } else {
+            Vendor::Kef
+        };
+        let speaker = Stream800::new(host, vendor);
+        let mut paths: Vec<String> = [
+            "qobuz:/featured/playlists",
+            "qobuz:/featured/albums",
+            "qobuz:/user/playlists/",
+            "qobuz:/user/favourites/tracks",
+            "qobuz:/user/favourites/albums",
+            "qobuz:/user/favourites/artists",
+            "qobuz:/user/purchases/albums",
+            "qobuz:/artist?id=41259",
+        ]
+        .map(String::from)
+        .to_vec();
+        let query = std::env::var("STREAM800_QOBUZ_QUERY").unwrap_or_else(|_| "abbey road".into());
+        for kind in crate::qobuz::SEARCH_KINDS {
+            paths.push(crate::qobuz::search_path(kind, &query).unwrap());
+        }
+        for path in paths {
+            match speaker.browse(&path, 0, 3).await {
+                Ok(page) => {
+                    let items: Vec<String> = page
+                        .rows
+                        .iter()
+                        .map(|row| {
+                            let item = crate::qobuz::browse_item(row, 0, &|u| u.to_string());
+                            format!("{} [{}]", item.name, item.id)
+                        })
+                        .collect();
+                    println!("{path}: {} — {items:?}", page.total);
+                }
+                Err(e) => println!("{path}: error {e}"),
+            }
+        }
     }
 
     /// Plays a Qobuz item on a real speaker, as the Loxone App's `serviceplay` does (starts

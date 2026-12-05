@@ -21,9 +21,13 @@ use crate::{
 
 use super::cast::release_cast_zone;
 
-/// The speaker Qobuz is browsed through: the bound speaker with the lowest zone id that can.
+/// The speaker Qobuz is browsed through: a Naim that is not known to be unreachable, else a
+/// KEF (its Qobuz under airable), lowest zone id first. Kept on one kind while it answers:
+/// folder ids handed out by one speaker kind name that kind's folders.
 pub(crate) fn browse_backend(manager: &SpeakerManager) -> Option<Arc<dyn SpeakerBackend>> {
-    manager.first_backend(SpeakerKind::browses_qobuz)
+    manager.first_backend_preferring(SpeakerKind::browses_qobuz, |kind| {
+        kind == SpeakerKind::NaimStream800
+    })
 }
 
 fn empty(folder_id: &str, name: &str, start: usize) -> BrowseResult {
@@ -500,16 +504,20 @@ mod tests {
     }
 
     /// Read-only: browse a real speaker's Qobuz folders as the Loxone App would see them.
-    /// `QOBUZ_LIVE=<ip> cargo test live_qobuz_browse -- --ignored --nocapture`
+    /// `QOBUZ_LIVE=<ip>[:kef] cargo test live_qobuz_browse -- --ignored --nocapture` (a Naim
+    /// unless `:kef`)
     #[tokio::test]
-    #[ignore = "needs a real Naim speaker logged into Qobuz"]
+    #[ignore = "needs a real Naim or KEF speaker logged into Qobuz"]
     async fn live_qobuz_browse() {
-        let host = std::env::var("QOBUZ_LIVE").expect("QOBUZ_LIVE=<ip>");
-        let backend: Arc<dyn SpeakerBackend> = Arc::new(crate::speaker::stream800::Stream800::new(
-            &host,
-            crate::speaker::stream800::Vendor::Naim,
-        ));
+        use crate::speaker::stream800::{Stream800, Vendor};
+        let spec = std::env::var("QOBUZ_LIVE").expect("QOBUZ_LIVE=<ip>[:kef]");
+        let (host, vendor) = match spec.split_once(':') {
+            Some((host, "kef")) => (host, Vendor::Kef),
+            _ => (spec.as_str(), Vendor::Naim),
+        };
+        let backend: Arc<dyn SpeakerBackend> = Arc::new(Stream800::new(host, vendor));
         let mut drill = None;
+        let mut artist = None;
         for folder in ["0", "1", "3", "4", "5", "6"] {
             let max = if folder == "3" { 50 } else { 3 };
             let result =
@@ -523,6 +531,9 @@ mod tests {
             }
             if folder == "5" {
                 drill = result.items.first().map(|i| i.id.clone());
+            }
+            if folder == "6" {
+                artist = result.items.first().map(|i| i.id.clone());
             }
         }
         for (kind, query) in [("album", "abbey road"), ("track", "beatles")] {
@@ -538,6 +549,23 @@ mod tests {
             println!("search {kind} {query:?}: {} hits", result.total_items);
             for item in &result.items {
                 println!("  {} {}", item.id, item.name);
+            }
+        }
+        // An artist, then its first folder by the id handed out for it.
+        if let Some(artist) = artist {
+            let result =
+                browse_folder(Some(Arc::clone(&backend)), &artist, 0, 3, "http://proxy").await;
+            println!("artist {artist}: {} items", result.total_items);
+            for item in &result.items {
+                println!("  {} {} type={}", item.id, item.name, item.r#type);
+            }
+            if let Some(sub) = result.items.first() {
+                let inner =
+                    browse_folder(Some(Arc::clone(&backend)), &sub.id, 0, 2, "http://proxy").await;
+                println!("  {}: {} items", sub.name, inner.total_items);
+                for item in &inner.items {
+                    println!("    {} {}", item.id, item.name);
+                }
             }
         }
         if let Some(album) = drill {

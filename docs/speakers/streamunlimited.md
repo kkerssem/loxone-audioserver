@@ -137,7 +137,7 @@ When a Qobuz item plays, `trackRoles.mediaData.activeResource.uri` holds a **sig
 
 ## Browsing: `getRows`
 
-Folder trees of the services the speaker is logged into. Checked on the Mu-so (2026-11-18) and the LS60 (2026-12-05); the two differ, see [Qobuz on a KEF](#qobuz-on-a-kef-airable).
+Folder trees of the services the speaker is logged into. Checked on the Mu-so (2026-11-18) and the LS60 (2026-12-05); the two differ, see [Qobuz on a KEF](#qobuz-on-a-kef-airable). The tables below are the Naim's.
 
 | Root | Result |
 |------|--------|
@@ -209,7 +209,21 @@ A KEF has no `qobuz:` tree (`getRows qobuz:` answers HTTP 500 "Node at path 'qob
 | Rows | `id` `airable://qobuz/<kind>/<id>`, `path` `airable:https://<n>.airable.io/id/qobuz/<kind>/<id>`, with the same Qobuz ids as on the Naim. Albums and playlists have `containerPlayable: true`; artists do not |
 | Track row | `type: "audio"`; `mediaData.metaData` has `prePlayPath` `airable:preplay\?serviceType\=qobuz&dataType\=track&objectId\=<id>` (with those backslashes), `contentPlayContextPath` `airable:playContext:https://<n>.airable.io/id/qobuz/track/<id>`, `playbackStateChangePath` `airable:statechange`; `mediaData.resources` holds account stream URLs (never store them) |
 
-The audioserver keeps browsing Qobuz through a Naim (the `qobuz:/…` folders) and plays an item on a KEF zone by building that KEF's airable path from the Qobuz id: the base comes from the `Qobuz` row of `airable:`, looked up once per speaker ([`qobuz::kef_media`](../../src/qobuz.rs)). A KEF Qobuz track's `trackRoles.path` is its airable path, read back as `qobuz:track:<id>`.
+More of the tree (LS60, 2026-12-05, read-only):
+
+| Path under `…/qobuz` | Result |
+|------|--------|
+| `/discover` | All Genres (`/discover/all`) and one folder per genre (`/genre/<id>`) |
+| `/discover/all` | New Releases (`/releases`), Qobuz Playlists (`/playlists`), Streaming and Download charts, Selected by Qobuz, Selected by the Media |
+| `/playlists` | The account's playlists |
+| `/favorites/{albums,tracks,artists}` | Favourites |
+| `/collection/{albums,tracks}` | Purchases |
+| `…/id/qobuz/artist/<id>` | Albums (`/qobuz/artist/<id>/albums`), Top tracks, Similar artists |
+| `/search` | `rowsRedirect` to a form (`airable:form<n>`: fields `:q`, `:t` with `all`/`tracks`/`albums`/`artists`/`playlists`, action `:submit`). Submitting answers the result path, which also works directly: `…/qobuz/search\?q\=%22<url-encoded query>%22&t\=<type>` (backslashes as shown; a plain `?q=` is ignored) |
+
+A fresh track search took 2.3 s (the KEF asks airable's servers), so `getRows` gets an 8 s timeout instead of the client's 1.5 s.
+
+The audioserver browses and plays Qobuz on a KEF by turning the `qobuz:/…` paths it uses for a Naim into the KEF's ([`qobuz::kef_browse_path`, `qobuz::kef_media`](../../src/qobuz.rs)): home folders to the table above (featured playlists → `/discover/all/playlists`, featured albums → `/discover/all/releases`, `user/playlists/` → `/playlists`, favourites, purchases), items by their Qobuz id, searches to the search path. The base comes from the `Qobuz` row of `airable:`, looked up once per speaker. KEF items get the same Loxone ids as Naim items (`qobuz:album:<id>`); other KEF folders get a `qobuz:folder:` id holding their airable path (only paths in the KEF's Qobuz tree are accepted back). Browsing goes through a Naim when one is not unreachable, else a KEF, so folder ids stay with the speaker kind that handed them out. An artist is a folder on a KEF (Albums, Top tracks, Similar artists) instead of its album list. A KEF Qobuz track's `trackRoles.path` is its airable path, read back as `qobuz:track:<id>`.
 
 Verified on the LS60 (2026-12-05): a playlist played this way (`play` with `mediaRoles` `{"type":"container","containerPlayable":true,"path":"airable:…/id/qobuz/playlist/<id>"}`) starts its first track and reports it as playing, with `trackRoles.path` the track's airable path. A single track (`type: "audio"` with the airable `prePlayPath`, `contentPlayContextPath` and `playbackStateChangePath` above, without `resources`) plays too, and the speaker fills in its title and artist itself. Albums and artists are built the same way but not played yet. Live check: `STREAM800_QOBUZ=<host>:kef STREAM800_QOBUZ_ITEM=qobuz:album:<id> cargo test live_qobuz_play -- --ignored --nocapture`.
 

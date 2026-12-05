@@ -51,11 +51,11 @@ impl std::str::FromStr for SpeakerKind {
 }
 
 impl SpeakerKind {
-    /// Whether Qobuz can be browsed through the speaker's own login with the `qobuz:/…`
-    /// folders the audioserver uses (`getRows qobuz:`; Naim Mu-so Qb 2). A KEF has no such
-    /// folders: its Qobuz is under airable.
+    /// Whether Qobuz can be browsed through the speaker's own login: a Naim through its
+    /// `qobuz:/…` folders (`getRows qobuz:`; Mu-so Qb 2), a KEF through the same folders
+    /// under its airable service (LS60, 2026-12-05).
     pub fn browses_qobuz(self) -> bool {
-        matches!(self, Self::NaimStream800)
+        matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
     /// Whether the speaker plays Qobuz items from its own login: a Naim from `qobuz:/…`, a KEF

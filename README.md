@@ -1,6 +1,6 @@
 # Loxone Audioserver
 
-Software-only [Loxone Audioserver](https://www.loxone.com/) for LAN speakers. Loxone zones get transport, volume and now-playing from the speakers themselves; you pick what to play in each speaker's own app (or the streaming service's app). TuneIn and custom radio can be started from the Loxone App and are played through Google Cast. Qobuz can be browsed from the Loxone App through a Naim speaker that is logged into Qobuz, and played on Naim and KEF speakers.
+Software-only [Loxone Audioserver](https://www.loxone.com/) for LAN speakers. Loxone zones get transport, volume and now-playing from the speakers themselves; you pick what to play in each speaker's own app (or the streaming service's app). TuneIn and custom radio can be started from the Loxone App and are played through Google Cast. Qobuz can be browsed and played from the Loxone App through Naim and KEF speakers that are logged into Qobuz.
 
 Runs as a single daemon: Miniserver pairing on port **7095**, Web UI on port **7091**, UDP discovery on **7070**.
 
@@ -83,13 +83,13 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 | UI area | Wire command | Behaviour |
 |---------|--------------|-----------|
 | **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played via Cast |
-| **Music services** | `getservices`, `getservicefolder/spotify/qobuz/…`, `serviceplay` | Qobuz (shown as a Spotify-type account), browsed through a Naim speaker and played on the zone's Naim or KEF speaker; see below |
+| **Music services** | `getservices`, `getservicefolder/spotify/qobuz/…`, `serviceplay` | Qobuz (shown as a Spotify-type account), browsed through a Naim or KEF speaker and played on the zone's Naim or KEF speaker; see below |
 | **Queue panel** | `getqueue` | Empty |
 | **Library** (SD / NAS) | `getmediafolder/0` | **Not implemented** |
 
 ### Qobuz in the Loxone App
 
-When a Naim Mu-so (2nd gen) that is logged into Qobuz in the Naim app is bound to a zone, the Loxone App shows a **Qobuz** music service. There is nothing to log into in the audioserver: browsing goes through that speaker's own Qobuz login.
+When a Naim Mu-so (2nd gen) or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) that is logged into Qobuz in its own app is bound to a zone, the Loxone App shows a **Qobuz** music service. There is nothing to log into in the audioserver: browsing goes through that speaker's own Qobuz login, through a Naim when one answers, else through a KEF.
 
 - **Browse:** Your Library (playlists, liked songs, albums, artists), new releases and featured playlists.
 - **Play:** an album, playlist or artist plays from the start on the zone's own speaker; a track on its own plays alone. A track tapped inside an album or playlist plays that album or playlist from the start: the speaker cannot start one at a given track.
