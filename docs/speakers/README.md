@@ -22,7 +22,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 | Next / previous | Untested | `/nowplaying?cmd=next\|prev` | Not used |
 | Seek | `seekTime` control (checked on Naim only) | `seekTime` control | Not used |
 | Volume | `player:volume` 0–100 | `player:volume` 0–100 | `Level` 0–90, ignored while paused |
-| Browse a music service | `getRows` `airable:` (Qobuz under airable) | `getRows` `qobuz:` | Not known |
+| Browse a music service | `getRows` `airable:` (Qobuz under airable; browsed by the audioserver) | `getRows` `qobuz:` | Not known |
 | Quirks | `pause` on radio is HTTP 500; app standby reads `powerOn` | `play` does not resume a paused player | HTTP server stalls for seconds |
 
 ## Shared lessons

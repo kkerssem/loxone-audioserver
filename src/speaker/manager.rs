@@ -106,6 +106,21 @@ pub struct SpeakerManager {
     timing: PollTiming,
 }
 
+/// 0: on at its last poll; 1: standby or not polled yet; 2: unreachable.
+fn power_rank(zone: &ZoneSpeaker) -> u8 {
+    let last = zone
+        .shared
+        .last
+        .lock()
+        .ok()
+        .and_then(|l| l.as_ref().map(|s| s.power));
+    match last {
+        Some(SpeakerPower::On) => 0,
+        Some(SpeakerPower::Unreachable) => 2,
+        _ => 1,
+    }
+}
+
 impl SpeakerManager {
     pub fn new(events: mpsc::Sender<SpeakerEvent>) -> Self {
         Self::with_connector(events, Arc::new(connect_backend), PollTiming::default())
@@ -240,30 +255,45 @@ impl SpeakerManager {
     }
 
     /// Backend of a bound speaker whose kind matches, for calls not tied to a zone (browsing a
-    /// music service): one whose last poll found it on, else any that is not known to be
-    /// unreachable, else any; the lowest zone id among equals.
-    pub fn first_backend(
+    /// music service), with its `speaker_id`. Speakers not known to be unreachable come first;
+    /// among those, a `preferred` kind, whatever its power (keeps one kind in use while it
+    /// answers, for browsing whose folder ids only that kind understands); then one whose
+    /// last poll found it on; the lowest zone id among equals.
+    pub fn first_speaker_preferring(
         &self,
         matches: impl Fn(SpeakerKind) -> bool,
-    ) -> Option<Arc<dyn SpeakerBackend>> {
-        let rank = |zone: &ZoneSpeaker| {
-            let last = zone
-                .shared
-                .last
-                .lock()
-                .ok()
-                .and_then(|l| l.as_ref().map(|s| s.power));
-            match last {
-                Some(SpeakerPower::On) => 0,
-                Some(SpeakerPower::Unreachable) => 2,
-                _ => 1,
-            }
-        };
+        preferred: impl Fn(SpeakerKind) -> bool,
+    ) -> Option<(String, Arc<dyn SpeakerBackend>)> {
         self.zones
             .iter()
             .filter(|(_, zone)| matches(zone.target.kind))
-            .min_by_key(|(player_id, zone)| (rank(zone), **player_id))
-            .map(|(_, zone)| Arc::clone(&zone.backend))
+            .min_by_key(|(player_id, zone)| {
+                let rank = power_rank(zone);
+                (rank == 2, !preferred(zone.target.kind), rank, **player_id)
+            })
+            .map(|(_, zone)| (zone.target.speaker_id.clone(), Arc::clone(&zone.backend)))
+    }
+
+    /// Backend of the bound speaker `speaker_id`, when its kind matches and it is not known
+    /// to be unreachable.
+    pub fn backend_of_speaker(
+        &self,
+        speaker_id: &str,
+        matches: impl Fn(SpeakerKind) -> bool,
+    ) -> Option<Arc<dyn SpeakerBackend>> {
+        self.zones
+            .values()
+            .filter(|zone| zone.target.speaker_id == speaker_id && matches(zone.target.kind))
+            .find(|zone| power_rank(zone) < 2)
+            .map(|zone| Arc::clone(&zone.backend))
+    }
+
+    /// Speaker API of the bound speaker `speaker_id`, if a zone uses it.
+    pub fn kind_of_speaker(&self, speaker_id: &str) -> Option<SpeakerKind> {
+        self.zones
+            .values()
+            .find(|zone| zone.target.speaker_id == speaker_id)
+            .map(|zone| zone.target.kind)
     }
 
     /// Speaker API of the zone's bound speaker.
@@ -560,13 +590,75 @@ mod tests {
         next_status(&mut rx).await;
         next_status(&mut rx).await;
 
-        let backend = manager.first_backend(SpeakerKind::browses_qobuz).unwrap();
+        let backend = manager
+            .first_speaker_preferring(SpeakerKind::browses_qobuz, |_| true)
+            .unwrap()
+            .1;
         backend.status().await.unwrap();
         assert!(Arc::ptr_eq(
             &backend,
             &(Arc::clone(&awake) as Arc<dyn SpeakerBackend>)
         ));
-        assert!(manager.first_backend(|_| false).is_none());
+        assert!(manager
+            .first_speaker_preferring(|_| false, |_| true)
+            .is_none());
+    }
+
+    #[tokio::test]
+    async fn browsing_keeps_to_a_naim_while_it_answers() {
+        let status = |power| SpeakerStatus {
+            power,
+            ..Default::default()
+        };
+        let naim_asleep = FakeSpeaker::with_status(status(SpeakerPower::Standby));
+        let kef_on = FakeSpeaker::with_status(status(SpeakerPower::On));
+        let naim_gone = FakeSpeaker::with_status(status(SpeakerPower::Unreachable));
+        let (tx, mut rx) = mpsc::channel(32);
+        let fakes = [
+            ("naim-asleep", Arc::clone(&naim_asleep)),
+            ("kef-on", Arc::clone(&kef_on)),
+            ("naim-gone", Arc::clone(&naim_gone)),
+        ];
+        let connector: Connector = Arc::new(move |_, host: &str| {
+            fakes
+                .iter()
+                .find(|(name, _)| *name == host)
+                .map(|(_, fake)| Arc::clone(fake) as Arc<dyn SpeakerBackend>)
+        });
+        let mut manager = SpeakerManager::with_connector(tx, connector, fast());
+        let target = |player_id, host: &str, kind| ZoneSpeakerTarget {
+            player_id,
+            speaker_id: host.into(),
+            kind,
+            host: host.into(),
+        };
+        let is_naim = |kind| kind == SpeakerKind::NaimStream800;
+        let pick = |manager: &SpeakerManager| {
+            manager
+                .first_speaker_preferring(SpeakerKind::browses_qobuz, is_naim)
+                .unwrap()
+                .1
+        };
+        let same = |a: Arc<dyn SpeakerBackend>, b: &Arc<FakeSpeaker>| {
+            Arc::ptr_eq(&a, &(Arc::clone(b) as Arc<dyn SpeakerBackend>))
+        };
+
+        // A sleeping Naim still wins over a KEF that is on.
+        manager.sync(&[
+            target(1, "kef-on", SpeakerKind::KefStream800),
+            target(2, "naim-asleep", SpeakerKind::NaimStream800),
+        ]);
+        next_status(&mut rx).await;
+        next_status(&mut rx).await;
+        assert!(same(pick(&manager), &naim_asleep));
+
+        // A Naim that does not answer does not.
+        manager.sync(&[
+            target(1, "kef-on", SpeakerKind::KefStream800),
+            target(2, "naim-gone", SpeakerKind::NaimStream800),
+        ]);
+        next_status(&mut rx).await;
+        assert!(same(pick(&manager), &kef_on));
     }
 
     #[tokio::test]

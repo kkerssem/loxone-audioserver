@@ -230,6 +230,10 @@ fn is_false(v: &bool) -> bool {
 pub struct ZoneConfigBody {
     #[serde(default)]
     pub players: Vec<PlayerMapping>,
+    /// Speaker (`speaker_id`) that Qobuz is browsed through, chosen on the admin page; `None`
+    /// picks one automatically (a Naim while one answers, else a KEF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qobuz_browse_speaker: Option<String>,
 }
 
 /// Audioserver extension section of the persisted config.
@@ -524,6 +528,7 @@ mod tests {
                     cast_device_id: Some("cast-6".into()),
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             ..Default::default()
         }

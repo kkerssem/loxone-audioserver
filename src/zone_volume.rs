@@ -172,6 +172,7 @@ mod tests {
                     volume_muted: true,
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 assert_eq!(display_volume(Playerid(1)), 0.0);
@@ -203,6 +204,7 @@ mod tests {
                     volume_level: Some(34),
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 apply_loxone_volume_presets(&[
@@ -236,6 +238,7 @@ mod tests {
                     volume_level: Some(10),
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 set_level(Playerid(1), 22).unwrap();
@@ -254,6 +257,7 @@ mod tests {
                     volume_level: Some(40),
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 apply_loxone_volume_presets(&[sample_wire(-1)]).unwrap();
@@ -288,6 +292,7 @@ mod tests {
                     variable_default_volume: true,
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 assert_eq!(startup_volume(Playerid(3)), 37);

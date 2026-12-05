@@ -505,6 +505,7 @@ mod tests {
                         name: "Mu-so Qb".into(),
                         ..Default::default()
                     }],
+                    ..Default::default()
                 },
                 ..Default::default()
             },

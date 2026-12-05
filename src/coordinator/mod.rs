@@ -316,6 +316,19 @@ pub async fn run(
                 });
                 let _ = reply.send(result);
             }
+            IoCommand::SetQobuzBrowseSpeaker { speaker_id, reply } => {
+                let result = admin::set_qobuz_browse_speaker(&speaker_manager, speaker_id).map(|()| {
+                    diagnosis::gather(
+                        &mac_id,
+                        serial_with_config.is_some(),
+                        &zones,
+                        &discovered_speakers,
+                        &speaker_manager,
+                        &cast_manager,
+                    )
+                });
+                let _ = reply.send(result);
+            }
             IoCommand::SpeakersFound { speakers, reply } => {
                 speaker::handle_speaker_event(
                     SpeakerEvent::Discovered(speakers),

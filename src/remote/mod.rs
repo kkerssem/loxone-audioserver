@@ -268,6 +268,11 @@ pub enum IoCommand {
         binding: crate::config::ZoneBinding,
         reply: oneshot::Sender<Result<crate::coordinator::DiagnosisReport, String>>,
     },
+    /// Admin page: the speaker Qobuz is browsed through (`None`: automatic).
+    SetQobuzBrowseSpeaker {
+        speaker_id: Option<String>,
+        reply: oneshot::Sender<Result<crate::coordinator::DiagnosisReport, String>>,
+    },
     /// Admin page: speakers found by a browse it started; answered once they are taken in.
     SpeakersFound {
         speakers: Vec<crate::speaker::DiscoveredSpeaker>,

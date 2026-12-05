@@ -558,6 +558,7 @@ mod tests {
                     name: "Bedroom".into(),
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 let media = json!({"path": "vtuner:x", "title": "Radio Paradise"});
@@ -603,6 +604,7 @@ mod tests {
                     volume_level: None,
                     ..Default::default()
                 }],
+                ..Default::default()
             },
             || {
                 let item = add(

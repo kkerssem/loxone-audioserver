@@ -174,6 +174,7 @@ mod tests {
     fn auto_bind_matches_names_case_and_space_insensitive() {
         let config = ZoneConfig {
             players: vec![zone(1, "  mu-so   QB "), zone(2, "Woonkamer"), zone(3, "")],
+            ..Default::default()
         };
         let speakers = vec![
             speaker("naim-1", "Mu-so Qb", SpeakerKind::NaimStream800),
@@ -191,6 +192,7 @@ mod tests {
         bound.speaker_id = Some("kef-a".into());
         let config = ZoneConfig {
             players: vec![bound, zone(2, "Kitchen"), zone(3, "Bath")],
+            ..Default::default()
         };
         let speakers = vec![
             speaker("kef-a", "Kitchen", SpeakerKind::KefStream800),
@@ -205,6 +207,7 @@ mod tests {
     fn auto_bind_does_not_give_one_speaker_to_two_zones() {
         let config = ZoneConfig {
             players: vec![zone(1, "LSX"), zone(2, "lsx")],
+            ..Default::default()
         };
         let speakers = vec![speaker("lsx-1", "LSX", SpeakerKind::KefLegacy)];
         assert_eq!(
@@ -217,7 +220,10 @@ mod tests {
     fn manual_host_without_kind_is_reported() {
         let mut row = zone(7, "Office");
         row.speaker_host = Some("10.0.0.11".into());
-        let config = ZoneConfig { players: vec![row] };
+        let config = ZoneConfig {
+            players: vec![row],
+            ..Default::default()
+        };
         let (targets, problems) = resolve_targets(&config, &[]);
         assert!(targets.is_empty());
         assert_eq!(problems[0].player_id, 7);
@@ -248,6 +254,7 @@ mod tests {
                 manual,
                 manual_bad_kind,
             ],
+            ..Default::default()
         };
         let speakers = vec![
             speaker("ls60-1", "LS60 Wireless", SpeakerKind::KefStream800),

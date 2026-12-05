@@ -21,9 +21,47 @@ use crate::{
 
 use super::cast::release_cast_zone;
 
-/// The speaker Qobuz is browsed through: the bound speaker with the lowest zone id that can.
+/// How the speaker Qobuz is browsed through was picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrowseChoice {
+    /// The speaker chosen on the admin page.
+    Chosen,
+    /// Picked automatically, as no speaker is chosen.
+    Automatic,
+    /// Picked automatically, as the chosen speaker is not bound or does not answer.
+    ChosenUnavailable,
+}
+
+/// The speaker Qobuz is browsed through, with its `speaker_id`: the one chosen on the admin
+/// page (`qobuz_browse_speaker`) while it is bound and answers; otherwise a Naim that is not
+/// known to be unreachable, else a KEF (its Qobuz under airable), lowest zone id first. Kept
+/// on one kind while it answers: folder ids handed out by one speaker kind name that kind's
+/// folders.
+pub(crate) fn browse_speaker(
+    manager: &SpeakerManager,
+    chosen: Option<&str>,
+) -> Option<(String, Arc<dyn SpeakerBackend>, BrowseChoice)> {
+    if let Some(id) = chosen {
+        if let Some(backend) = manager.backend_of_speaker(id, SpeakerKind::browses_qobuz) {
+            return Some((id.to_string(), backend, BrowseChoice::Chosen));
+        }
+    }
+    let how = if chosen.is_some() {
+        BrowseChoice::ChosenUnavailable
+    } else {
+        BrowseChoice::Automatic
+    };
+    manager
+        .first_speaker_preferring(SpeakerKind::browses_qobuz, |kind| {
+            kind == SpeakerKind::NaimStream800
+        })
+        .map(|(id, backend)| (id, backend, how))
+}
+
+/// The backend of [`browse_speaker`] for the speaker chosen in the config.
 pub(crate) fn browse_backend(manager: &SpeakerManager) -> Option<Arc<dyn SpeakerBackend>> {
-    manager.first_backend(SpeakerKind::browses_qobuz)
+    let chosen = crate::config::ZoneConfig::get().qobuz_browse_speaker;
+    browse_speaker(manager, chosen.as_deref()).map(|(_, backend, _)| backend)
 }
 
 fn empty(folder_id: &str, name: &str, start: usize) -> BrowseResult {
@@ -415,6 +453,89 @@ mod tests {
             .is_none());
     }
 
+    /// A manager with a Naim (zone 1) and a KEF (zone 2) whose last polls report `naim` and
+    /// `kef`.
+    async fn naim_and_kef(naim: SpeakerPower, kef: SpeakerPower) -> SpeakerManager {
+        use crate::speaker::binding::ZoneSpeakerTarget;
+        use std::time::Duration;
+        use tokio::sync::mpsc;
+
+        let fake = |power| {
+            FakeSpeaker::with_status(SpeakerStatus {
+                power,
+                ..Default::default()
+            })
+        };
+        let (naim, kef) = (fake(naim), fake(kef));
+        let connector: crate::speaker::manager::Connector = Arc::new(move |kind, _| {
+            let fake = if kind == SpeakerKind::NaimStream800 {
+                &naim
+            } else {
+                &kef
+            };
+            Some(Arc::clone(fake) as Arc<dyn SpeakerBackend>)
+        });
+        let (tx, mut rx) = mpsc::channel(16);
+        let mut manager = SpeakerManager::with_connector(
+            tx,
+            connector,
+            crate::speaker::manager::PollTiming {
+                playing: Duration::from_millis(20),
+                idle: Duration::from_millis(20),
+                after_command: Duration::from_millis(20),
+                after_command_window: Duration::from_millis(100),
+                request_timeout: Duration::from_millis(200),
+                failures_until_unreachable: 3,
+                wake_timeout: Duration::from_secs(2),
+            },
+        );
+        let target = |player_id, id: &str, kind| ZoneSpeakerTarget {
+            player_id,
+            speaker_id: id.into(),
+            kind,
+            host: id.into(),
+        };
+        manager.sync(&[
+            target(1, "naim", SpeakerKind::NaimStream800),
+            target(2, "kef", SpeakerKind::KefStream800),
+        ]);
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        manager
+    }
+
+    #[tokio::test]
+    async fn the_chosen_speaker_browses_while_it_answers() {
+        use SpeakerPower::{On, Standby, Unreachable};
+        let pick = |manager: &SpeakerManager, chosen: Option<&str>| {
+            browse_speaker(manager, chosen).map(|(id, _, how)| (id, how))
+        };
+        let manager = naim_and_kef(Standby, On).await;
+        assert_eq!(
+            pick(&manager, None),
+            Some(("naim".to_string(), BrowseChoice::Automatic))
+        );
+        assert_eq!(
+            pick(&manager, Some("kef")),
+            Some(("kef".to_string(), BrowseChoice::Chosen))
+        );
+        // Not bound to a zone: picked automatically.
+        assert_eq!(
+            pick(&manager, Some("gone")),
+            Some(("naim".to_string(), BrowseChoice::ChosenUnavailable))
+        );
+        // Chosen but not answering.
+        let manager = naim_and_kef(On, Unreachable).await;
+        assert_eq!(
+            pick(&manager, Some("kef")),
+            Some(("naim".to_string(), BrowseChoice::ChosenUnavailable))
+        );
+    }
+
     #[tokio::test]
     async fn an_album_plays_on_the_zones_naim_speaker() {
         use crate::speaker::binding::ZoneSpeakerTarget;
@@ -500,16 +621,20 @@ mod tests {
     }
 
     /// Read-only: browse a real speaker's Qobuz folders as the Loxone App would see them.
-    /// `QOBUZ_LIVE=<ip> cargo test live_qobuz_browse -- --ignored --nocapture`
+    /// `QOBUZ_LIVE=<ip>[:kef] cargo test live_qobuz_browse -- --ignored --nocapture` (a Naim
+    /// unless `:kef`)
     #[tokio::test]
-    #[ignore = "needs a real Naim speaker logged into Qobuz"]
+    #[ignore = "needs a real Naim or KEF speaker logged into Qobuz"]
     async fn live_qobuz_browse() {
-        let host = std::env::var("QOBUZ_LIVE").expect("QOBUZ_LIVE=<ip>");
-        let backend: Arc<dyn SpeakerBackend> = Arc::new(crate::speaker::stream800::Stream800::new(
-            &host,
-            crate::speaker::stream800::Vendor::Naim,
-        ));
+        use crate::speaker::stream800::{Stream800, Vendor};
+        let spec = std::env::var("QOBUZ_LIVE").expect("QOBUZ_LIVE=<ip>[:kef]");
+        let (host, vendor) = match spec.split_once(':') {
+            Some((host, "kef")) => (host, Vendor::Kef),
+            _ => (spec.as_str(), Vendor::Naim),
+        };
+        let backend: Arc<dyn SpeakerBackend> = Arc::new(Stream800::new(host, vendor));
         let mut drill = None;
+        let mut artist = None;
         for folder in ["0", "1", "3", "4", "5", "6"] {
             let max = if folder == "3" { 50 } else { 3 };
             let result =
@@ -523,6 +648,9 @@ mod tests {
             }
             if folder == "5" {
                 drill = result.items.first().map(|i| i.id.clone());
+            }
+            if folder == "6" {
+                artist = result.items.first().map(|i| i.id.clone());
             }
         }
         for (kind, query) in [("album", "abbey road"), ("track", "beatles")] {
@@ -538,6 +666,23 @@ mod tests {
             println!("search {kind} {query:?}: {} hits", result.total_items);
             for item in &result.items {
                 println!("  {} {}", item.id, item.name);
+            }
+        }
+        // An artist, then its first folder by the id handed out for it.
+        if let Some(artist) = artist {
+            let result =
+                browse_folder(Some(Arc::clone(&backend)), &artist, 0, 3, "http://proxy").await;
+            println!("artist {artist}: {} items", result.total_items);
+            for item in &result.items {
+                println!("  {} {} type={}", item.id, item.name, item.r#type);
+            }
+            if let Some(sub) = result.items.first() {
+                let inner =
+                    browse_folder(Some(Arc::clone(&backend)), &sub.id, 0, 2, "http://proxy").await;
+                println!("  {}: {} items", sub.name, inner.total_items);
+                for item in &inner.items {
+                    println!("    {} {}", item.id, item.name);
+                }
             }
         }
         if let Some(album) = drill {

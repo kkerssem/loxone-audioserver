@@ -8,6 +8,11 @@
 //! Loxone ids cannot contain `/`, so speaker paths map to ids:
 //! `qobuz:/album?id=X` ↔ `qobuz:album:X` (also `playlist`, `track`, `artist`), any other
 //! container ↔ `qobuz:folder:<base64url of the path>`.
+//!
+//! A KEF has no `qobuz:` tree: its Qobuz is under airable
+//! (`airable:https://<n>.airable.io/qobuz/…`, items `…/id/qobuz/<kind>/<id>`). Its items get
+//! the same `qobuz:<kind>:<id>` ids, and the KEF backend turns the `qobuz:/…` paths the
+//! audioserver asks for into its airable ones ([`kef_media`], [`kef_browse_path`]).
 
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -93,6 +98,9 @@ pub fn folder(id: &str) -> Folder {
 
 /// The Loxone id for a speaker path (see the module docs).
 pub fn loxone_id(path: &str) -> String {
+    if let Some((kind, item)) = airable_item(path) {
+        return format!("qobuz:{kind}:{item}");
+    }
     for kind in ITEM_KINDS {
         if let Some(id) = path.strip_prefix(&format!("qobuz:/{kind}?id=")) {
             if !id.is_empty() && !id.contains(['&', '/']) {
@@ -108,7 +116,7 @@ pub fn speaker_path(id: &str) -> Option<String> {
     let id = normalize_id(id)?;
     if let Some(encoded) = id.strip_prefix(FOLDER_PREFIX) {
         let path = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
-        return path.starts_with(SPEAKER_ROOT).then_some(path);
+        return (path.starts_with(SPEAKER_ROOT) || is_airable_qobuz(&path)).then_some(path);
     }
     let (kind, item) = id.strip_prefix("qobuz:")?.split_once(':')?;
     (ITEM_KINDS.contains(&kind) && !item.is_empty()).then(|| format!("qobuz:/{kind}?id={item}"))
@@ -156,6 +164,59 @@ fn airable_item(path: &str) -> Option<(&'static str, &str)> {
     let (kind, item) = rest.split_once('/')?;
     let kind = ITEM_KINDS.into_iter().find(|k| *k == kind)?;
     (!item.is_empty() && !item.contains(['/', '?', '&'])).then_some((kind, item))
+}
+
+/// Whether `path` is in a KEF's airable Qobuz tree (`airable:https://<n>.airable.io/qobuz…` or
+/// `…/id/qobuz/…`): the only airable paths a folder id may stand for.
+fn is_airable_qobuz(path: &str) -> bool {
+    path.strip_prefix("airable:https://")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(host, rest)| {
+            host.ends_with(".airable.io")
+                && (rest == "qobuz" || rest.starts_with("qobuz/") || rest.starts_with("id/qobuz/"))
+        })
+}
+
+/// The KEF folder for a `qobuz:/…` path the audioserver browses (a home folder, a search, an
+/// item), under its airable base ([`airable_base`]); a path from the KEF's own rows stays as
+/// it is. `None` for a Naim folder the KEF has no counterpart for. Folder names: LS60,
+/// 2026-12-05.
+pub fn kef_browse_path(path: &str, base: &str) -> Option<String> {
+    if is_airable_qobuz(path) {
+        return Some(path.to_string());
+    }
+    if let Some((kind, item)) = loxone_id(path)
+        .strip_prefix("qobuz:")
+        .and_then(|rest| rest.split_once(':'))
+        .filter(|(kind, _)| ITEM_KINDS.contains(kind))
+    {
+        return Some(format!("{base}{AIRABLE_ITEM}{kind}/{item}"));
+    }
+    if let Some(rest) = path.strip_prefix("qobuz:/search/") {
+        let (folder, query) = rest.split_once("?query=")?;
+        if !["tracks", "albums", "artists", "playlists"].contains(&folder) {
+            return None;
+        }
+        // As the KEF's own search form submits it: `?` and `=` escaped, the query quoted.
+        return Some(format!(
+            r"{base}/qobuz/search\?q\=%22{}%22&t\={folder}",
+            urlencoding::encode(query)
+        ));
+    }
+    let folder = match path {
+        "qobuz:" | "qobuz:/" => "",
+        "qobuz:/featured/playlists" => "/discover/all/playlists",
+        "qobuz:/featured/albums" => "/discover/all/releases",
+        "qobuz:/user/playlists/" => "/playlists",
+        "qobuz:/user/favourites/tracks" => "/favorites/tracks",
+        "qobuz:/user/favourites/albums" => "/favorites/albums",
+        "qobuz:/user/favourites/artists" => "/favorites/artists",
+        "qobuz:/user/purchases/" => "/collection",
+        "qobuz:/user/purchases/albums" => "/collection/albums",
+        "qobuz:/user/purchases/tracks" => "/collection/tracks",
+        _ => return None,
+    };
+    Some(format!("{base}/qobuz{folder}"))
 }
 
 /// The base of a KEF's airable paths, from the `Qobuz` row of its `airable:` folder
@@ -935,5 +996,131 @@ mod tests {
             track_audiopath("qobuz:/track?id=7").as_deref(),
             Some("qobuz:track:7")
         );
+    }
+
+    #[test]
+    fn kef_items_get_the_same_ids_as_naim_items() {
+        for (path, id) in [
+            (
+                format!("{BASE}/id/qobuz/album/0060254746417"),
+                "qobuz:album:0060254746417",
+            ),
+            (
+                format!("{BASE}/id/qobuz/playlist/64085840"),
+                "qobuz:playlist:64085840",
+            ),
+            (
+                format!("{BASE}/id/qobuz/artist/41259"),
+                "qobuz:artist:41259",
+            ),
+            (
+                format!("{BASE}/id/qobuz/track/627460"),
+                "qobuz:track:627460",
+            ),
+        ] {
+            assert_eq!(loxone_id(&path), id);
+        }
+    }
+
+    #[test]
+    fn kef_folders_round_trip_through_folder_ids() {
+        let folder = format!("{BASE}/qobuz/artist/41259/albums");
+        let id = loxone_id(&folder);
+        assert!(id.starts_with(FOLDER_PREFIX), "{id}");
+        assert_eq!(speaker_path(&id), Some(folder.clone()));
+        assert_eq!(
+            folder_of(&id),
+            Folder::Speaker {
+                path: folder,
+                name: ""
+            }
+        );
+        // Only the KEF's Qobuz tree: not its radio, not another host.
+        for other in [
+            format!("{BASE}/airable/radios"),
+            "airable:https://example.com/qobuz".to_string(),
+        ] {
+            assert_eq!(speaker_path(&loxone_id(&other)), None, "{other}");
+        }
+    }
+
+    fn folder_of(id: &str) -> Folder {
+        folder(id)
+    }
+
+    #[test]
+    fn naim_folders_map_to_the_kef_tree() {
+        for (naim, kef) in [
+            ("qobuz:", "/qobuz"),
+            ("qobuz:/featured/playlists", "/qobuz/discover/all/playlists"),
+            ("qobuz:/featured/albums", "/qobuz/discover/all/releases"),
+            ("qobuz:/user/playlists/", "/qobuz/playlists"),
+            ("qobuz:/user/favourites/tracks", "/qobuz/favorites/tracks"),
+            ("qobuz:/user/favourites/albums", "/qobuz/favorites/albums"),
+            ("qobuz:/user/favourites/artists", "/qobuz/favorites/artists"),
+            (
+                "qobuz:/album?id=0060254746417",
+                "/id/qobuz/album/0060254746417",
+            ),
+            ("qobuz:/artist?id=41259", "/id/qobuz/artist/41259"),
+            ("qobuz:/user/purchases/albums", "/qobuz/collection/albums"),
+        ] {
+            assert_eq!(
+                kef_browse_path(naim, BASE),
+                Some(format!("{BASE}{kef}")),
+                "{naim}"
+            );
+        }
+        let own = format!("{BASE}/qobuz/discover/all/top/streaming");
+        assert_eq!(kef_browse_path(&own, BASE), Some(own.clone()));
+        // Discover by genre has no fixed counterpart.
+        assert_eq!(kef_browse_path("qobuz:/featured/", BASE), None);
+    }
+
+    #[test]
+    fn a_search_maps_to_the_kef_search_path() {
+        let path = search_path("album", "abbey road & more").unwrap();
+        assert_eq!(
+            kef_browse_path(&path, BASE).unwrap(),
+            format!(r"{BASE}/qobuz/search\?q\=%22abbey%20road%20more%22&t\=albums")
+        );
+        for kind in ["track", "artist", "playlist"] {
+            let kef = kef_browse_path(&search_path(kind, "portishead").unwrap(), BASE).unwrap();
+            assert!(kef.ends_with(&format!(r"&t\={kind}s")), "{kef}");
+        }
+        assert_eq!(kef_browse_path("qobuz:/search/node?query=x", BASE), None);
+    }
+
+    #[test]
+    fn kef_rows_show_as_loxone_items() {
+        let cover = |url: &str| url.to_string();
+        let album = json!({
+            "type": "container", "containerType": "album", "containerPlayable": true,
+            "title": "Dummy", "icon": "https://assets.airable.io/x",
+            "path": format!("{BASE}/id/qobuz/album/0004228285532"),
+            "mediaData": {"metaData": {"artist": "Portishead", "serviceID": "qobuz"}},
+        });
+        let item = browse_item(&album, 1, &cover);
+        assert_eq!(item.id, "qobuz:album:0004228285532");
+        assert_eq!(item.artist.as_deref(), Some("Portishead"));
+        assert_eq!(item.r#type, FILE_TYPE_PLAYLIST_BROWSABLE);
+
+        let track = json!({
+            "type": "audio", "title": "Glory Box (Album Version)",
+            "path": format!("{BASE}/id/qobuz/track/627460"),
+            "mediaData": {"metaData": {"artist": "Portishead", "album": "Dummy"}},
+        });
+        let item = browse_item(&track, 2, &cover);
+        assert_eq!(item.audiopath.as_deref(), Some("qobuz:track:627460"));
+        assert_eq!(item.r#type, FILE_TYPE_TRACK);
+
+        // An artist is a folder: Albums, Top tracks, Similar artists.
+        let artist = json!({
+            "type": "container", "containerType": "none", "title": "Portishead",
+            "path": format!("{BASE}/id/qobuz/artist/41259"),
+        });
+        let item = browse_item(&artist, 3, &cover);
+        assert_eq!(item.id, "qobuz:artist:41259");
+        assert_eq!(item.r#type, FILE_TYPE_FOLDER);
     }
 }

@@ -74,7 +74,23 @@ pub async fn warm_known_cast_devices(timeout: Duration) {
 
 fn remember_cast_devices(devices: &[CastDeviceInfo]) {
     if let Ok(mut known) = KNOWN_DEVICES.lock() {
-        *known = devices.to_vec();
+        merge_cast_devices(&mut known, devices);
+    }
+}
+
+/// Add the devices one browse found to those already known, updating the address and name of
+/// devices seen again. A short browse often misses a device that is asleep, so a device
+/// missing from one browse stays known (as speakers do); a device that is really gone shows as
+/// failing when the audioserver connects to it.
+fn merge_cast_devices(known: &mut Vec<CastDeviceInfo>, found: &[CastDeviceInfo]) {
+    for device in found {
+        match known
+            .iter_mut()
+            .find(|k| cast_device_ids_match(&k.device_id, &device.device_id))
+        {
+            Some(existing) => *existing = device.clone(),
+            None => known.push(device.clone()),
+        }
     }
 }
 
@@ -115,6 +131,17 @@ mod tests {
     use super::*;
     use crate::config::{PlayerMapping, ZoneConfig};
 
+    #[test]
+    fn a_browse_adds_and_updates_but_does_not_forget_devices() {
+        let mut known = vec![device("aaa", "Mu-so"), device("bbb", "Kitchen")];
+        let mut moved = device("aaa", "Mu-so Qb");
+        moved.host = "192.168.1.9".into();
+        merge_cast_devices(&mut known, &[moved, device("ccc", "Study")]);
+        let names: Vec<_> = known.iter().map(|d| d.friendly_name.as_str()).collect();
+        assert_eq!(names, ["Mu-so Qb", "Kitchen", "Study"]);
+        assert_eq!(known[0].host, "192.168.1.9");
+    }
+
     fn device(id: &str, name: &str) -> CastDeviceInfo {
         CastDeviceInfo {
             host: "192.168.1.1".into(),
@@ -139,6 +166,7 @@ mod tests {
                 cast_device_id: Some("06e536d3150a09d951bcb8635b0e72dc".into()),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {
@@ -217,6 +245,7 @@ mod tests {
                 cast_device_id: Some("6b87c09a06930d30c0411a68d1434644".into()),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let id = AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {
