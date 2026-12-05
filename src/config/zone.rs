@@ -64,6 +64,37 @@ impl LastPlayed {
     }
 }
 
+/// A zone's speaker and Cast device, as the admin page sets them. Blank values clear a field.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ZoneBinding {
+    #[serde(default)]
+    pub speaker_id: Option<String>,
+    #[serde(default)]
+    pub speaker_host: Option<String>,
+    #[serde(default)]
+    pub speaker_kind: Option<String>,
+    #[serde(default)]
+    pub cast_device_id: Option<String>,
+}
+
+impl ZoneBinding {
+    /// Trimmed, with blank values as `None`.
+    pub fn normalized(&self) -> Self {
+        let clean = |v: &Option<String>| {
+            v.as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        Self {
+            speaker_id: clean(&self.speaker_id),
+            speaker_host: clean(&self.speaker_host),
+            speaker_kind: clean(&self.speaker_kind),
+            cast_device_id: clean(&self.cast_device_id),
+        }
+    }
+}
+
 /// One Loxone player zone and its playback backends (speaker control, Google Cast radio).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct PlayerMapping {
@@ -218,6 +249,38 @@ impl ZoneConfigBody {
         F: FnOnce(&mut Self) -> Result<R>,
     {
         crate::config::AudioserverConfigFile::update(|file| f(&mut file.audioserver))
+    }
+
+    /// Set the zone's speaker and Cast device exactly as given (`binding` normalized), clearing
+    /// the fields it leaves empty, and save.
+    pub fn set_binding(player_id: usize, binding: &ZoneBinding) -> Result<()> {
+        let binding = binding.normalized();
+        crate::config::AudioserverConfigFile::update_keeping(
+            crate::config::Keep::MappingsExcept(vec![player_id]),
+            |file| {
+                let player = file.audioserver.ensure_player_stub(player_id);
+                player.speaker_id = binding.speaker_id;
+                player.speaker_host = binding.speaker_host;
+                player.speaker_kind = binding.speaker_kind;
+                player.cast_device_id = binding.cast_device_id;
+                Ok(())
+            },
+        )
+    }
+
+    /// The zone's current speaker and Cast device.
+    pub fn binding(&self, player_id: usize) -> ZoneBinding {
+        self.players
+            .iter()
+            .find(|p| p.player_id == player_id)
+            .map(|p| ZoneBinding {
+                speaker_id: p.speaker_id.clone(),
+                speaker_host: p.speaker_host.clone(),
+                speaker_kind: p.speaker_kind.clone(),
+                cast_device_id: p.cast_device_id.clone(),
+            })
+            .unwrap_or_default()
+            .normalized()
     }
 
     pub fn ensure_player_stub(&mut self, player_id: usize) -> &mut PlayerMapping {
@@ -449,5 +512,85 @@ mod tests {
         assert!(json.get("artist").is_none());
         assert!(json.get("album").is_none());
         assert!(json.get("owner").is_none());
+    }
+
+    fn bound_zone() -> crate::config::AudioserverConfigFile {
+        crate::config::AudioserverConfigFile {
+            audioserver: ZoneConfigBody {
+                players: vec![PlayerMapping {
+                    player_id: 6,
+                    name: "Study".into(),
+                    speaker_id: Some("ls60w-444ca1e2".into()),
+                    cast_device_id: Some("cast-6".into()),
+                    ..Default::default()
+                }],
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn set_binding_clears_fields_and_the_clear_sticks() {
+        crate::config::AudioserverConfigFile::with_test_cache(bound_zone(), || {
+            // Write the bound zone to disk first, as a running audioserver has it.
+            ZoneConfig::update(|_| Ok(())).unwrap();
+            ZoneConfig::set_binding(
+                6,
+                &ZoneBinding {
+                    speaker_host: Some(" 10.0.0.30 ".into()),
+                    speaker_kind: Some("kef_legacy".into()),
+                    cast_device_id: Some("  ".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            // A later ordinary save must not bring the cleared fields back from disk.
+            ZoneConfig::update(|_| Ok(())).unwrap();
+            let binding = ZoneConfig::get().binding(6);
+            assert_eq!(
+                binding,
+                ZoneBinding {
+                    speaker_id: None,
+                    speaker_host: Some("10.0.0.30".into()),
+                    speaker_kind: Some("kef_legacy".into()),
+                    cast_device_id: None,
+                }
+            );
+        });
+    }
+
+    #[test]
+    fn an_ordinary_update_still_restores_a_lost_mapping() {
+        crate::config::AudioserverConfigFile::with_test_cache(bound_zone(), || {
+            ZoneConfig::update(|_| Ok(())).unwrap();
+            ZoneConfig::update(|cfg| {
+                cfg.players[0].cast_device_id = None;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(
+                ZoneConfig::get().binding(6).cast_device_id.as_deref(),
+                Some("cast-6")
+            );
+        });
+    }
+
+    #[test]
+    fn set_binding_adds_a_row_for_a_new_zone() {
+        crate::config::AudioserverConfigFile::with_test_cache(Default::default(), || {
+            ZoneConfig::set_binding(
+                2,
+                &ZoneBinding {
+                    cast_device_id: Some("cast-2".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                ZoneConfig::get().binding(2).cast_device_id.as_deref(),
+                Some("cast-2")
+            );
+            assert_eq!(ZoneConfig::get().binding(9), ZoneBinding::default());
+        });
     }
 }

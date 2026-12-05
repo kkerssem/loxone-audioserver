@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audioserver</title>
+<style>
+:root {
+  --bg: #f0f0f0; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6;
+  --bar: #2f2f31; --hero: #6f3a63; --hero-text: #ffffff; --accent: #4f8f37;
+  --danger: #c0392b; --danger-bg: #fdecea; --ok: #2e7d32; --input: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161618; --card: #222225; --text: #ececee; --muted: #a0a0a8; --line: #34343a;
+    --bar: #0f0f10; --hero: #4d2845; --hero-text: #ffffff; --accent: #7cc25f;
+    --danger: #ff6b5b; --danger-bg: #3a1d1a; --ok: #7cc25f; --input: #2b2b2f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.bar { background: var(--bar); color: #fff; padding: 12px 16px; font-weight: 600; letter-spacing: .02em; }
+.bar span { color: var(--accent); }
+.hero { background: var(--hero); color: var(--hero-text); padding: 28px 16px; }
+.wrap { max-width: 1080px; margin: 0 auto; }
+.hero h1 { margin: 0 0 12px; font-size: 34px; font-weight: 500; line-height: 1.1; }
+.hero dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 24px; margin: 0; }
+.hero dt { font-weight: 600; } .hero dd { margin: 0; }
+nav { background: var(--card); border-bottom: 1px solid var(--line); display: flex; justify-content: center;
+  gap: 8px; overflow-x: auto; }
+nav a { padding: 12px 16px; color: var(--text); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
+nav a.on { color: var(--accent); border-bottom-color: var(--accent); }
+main { padding: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
+.card h3 { margin: 20px 0 8px; font-size: 15px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px 24px; }
+.field b { display: block; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
+.field span { color: var(--muted); word-break: break-word; }
+.problems { margin: 0; padding-left: 20px; color: var(--danger); }
+.allgood { color: var(--ok); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+.muted { color: var(--muted); }
+.zone { border-top: 1px solid var(--line); padding: 14px 0; display: grid; gap: 10px;
+  grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) minmax(200px, 2fr) auto; align-items: start; }
+.zone:first-of-type { border-top: 0; }
+.zone .name { font-weight: 600; }
+label.small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+select, input { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 4px;
+  background: var(--input); color: var(--text); font: inherit; }
+.manual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--card);
+  color: var(--text); font: inherit; cursor: pointer; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.danger { color: var(--danger); border-color: var(--danger); }
+button:disabled { opacity: .5; cursor: default; }
+.msg { font-size: 13px; margin-top: 6px; min-height: 1em; }
+.msg.err { color: var(--danger); } .msg.ok { color: var(--ok); }
+.actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.action { border: 1px solid var(--line); border-radius: 6px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.action.warn { border-color: var(--danger); background: var(--danger-bg); }
+.action p { margin: 0; color: var(--muted); font-size: 14px; }
+.action button { align-self: flex-start; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+pre.logs { max-height: 420px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+  padding: 10px; font-size: 12px; line-height: 1.35; white-space: pre-wrap; word-break: break-all; }
+dialog { border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--text); max-width: 460px; width: calc(100% - 32px); padding: 0; }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog h3 { margin: 0; padding: 16px 20px; border-bottom: 1px solid var(--line); }
+dialog p { margin: 0; padding: 16px 20px; }
+dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.hidden { display: none !important; }
+@media (max-width: 760px) {
+  .zone { grid-template-columns: 1fr; }
+  .hero h1 { font-size: 28px; }
+}
+</style>
+</head>
+<body>
+<div class="bar"><div class="wrap"><span>●</span> Audioserver</div></div>
+<header class="hero"><div class="wrap">
+  <h1 id="h-name">Audioserver</h1>
+  <dl><dt>Serial number</dt><dd id="h-serial">…</dd><dt>Version</dt><dd id="h-version">…</dd></dl>
+</div></header>
+<nav id="tabs">
+  <a href="#general">General</a><a href="#zones">Zones</a><a href="#network">Network</a><a href="#actions">Actions</a>
+</nav>
+<main class="wrap">
+  <div id="load-error" class="card hidden"><p class="msg err" id="load-error-text"></p></div>
+
+  <section id="general" class="card">
+    <h2>General</h2>
+    <div class="fields" id="general-fields"></div>
+    <h3>Problems</h3>
+    <div id="problems"></div>
+  </section>
+
+  <section id="zones" class="card hidden">
+    <h2>Zones</h2>
+    <p class="muted">Pick the speaker that plays each Loxone zone, and the Cast device for radio. Changes apply right away.</p>
+    <div id="zone-list"></div>
+  </section>
+
+  <section id="network" class="card hidden">
+    <h2>Network</h2>
+    <div class="fields" id="net-fields"></div>
+    <p class="muted">The IP settings belong to the router or container host (for a MikroTik App: its VETH and a static DHCP lease); change them there.</p>
+    <h3>Ports</h3>
+    <div class="fields" id="port-fields"></div>
+    <h3>Speakers and Cast devices</h3>
+    <table><thead><tr><th>Name</th><th>Type</th><th>Address</th><th>Zone</th></tr></thead><tbody id="devices"></tbody></table>
+  </section>
+
+  <section id="actions" class="card hidden">
+    <h2>Actions</h2>
+    <div class="actions">
+      <div class="action"><b>Search for speakers</b><p>Look for speakers and Cast devices on the network now.</p>
+        <button id="a-rescan">Search</button><div class="msg" id="m-rescan"></div></div>
+      <div class="action"><b>Check for updates</b><p>Compare this build with the latest version on GitHub.</p>
+        <button id="a-update">Check for updates</button><div class="msg" id="m-update"></div></div>
+      <div class="action"><b>Logs</b><p>The last 2000 log lines since the audioserver started.</p>
+        <div class="row"><button id="a-logs">Show logs</button><button id="a-download">Download logs</button></div></div>
+      <div class="action"><b>Restart</b><p>Restart the audioserver. As a MikroTik App or container it starts again by itself.</p>
+        <button id="a-restart">Restart</button><div class="msg" id="m-restart"></div></div>
+      <div class="action warn"><b>Unpair</b><p>Forget the Miniserver and make a new pairing key: the audioserver must be paired again in Loxone Config. Zone settings are kept.</p>
+        <button class="danger" id="a-unpair">Unpair</button><div class="msg" id="m-unpair"></div></div>
+      <div class="action warn"><b>Factory reset</b><p>Unpair, and also remove all zone settings: speakers, Cast devices, favorites and volumes. A backup of the configuration is kept.</p>
+        <button class="danger" id="a-reset">Factory reset</button><div class="msg" id="m-reset"></div></div>
+    </div>
+    <div id="log-box" class="hidden"><h3>Logs <button id="a-logs-refresh">Refresh</button></h3><pre class="logs" id="logs"></pre></div>
+  </section>
+</main>
+
+<dialog id="confirm"><h3 id="c-title"></h3><p id="c-text"></p>
+  <div class="buttons"><button id="c-no">Cancel</button><button id="c-yes" class="primary">OK</button></div></dialog>
+
+<script>
+"use strict";
+const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
+const KINDS = [["kef_stream800", "KEF (LS60, LSX II, LS50 Wireless II)"], ["naim_stream800", "Naim (Mu-so 2nd gen)"],
+  ["kef_legacy", "KEF LSX (first generation)"], ["beo", "Bang & Olufsen (BeoLink)"]];
+let status = null, uptimeBase = 0, uptimeAt = Date.now();
+const dirty = new Set();
+// Zone → time of its last save, so "Saved" survives the periodic re-render for a while.
+const savedAt = {};
+
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function api(path, opts = {}) {
+  const r = await fetch(base + "api/" + path, opts);
+  const text = await r.text();
+  if (!r.ok) throw new Error(text || r.status + " " + r.statusText);
+  try { return JSON.parse(text); } catch { return text; }
+}
+const send = (path, method, body) =>
+  api(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+function showTab() {
+  const tab = (location.hash || "#general").slice(1);
+  for (const a of $("tabs").children) a.classList.toggle("on", a.getAttribute("href") === "#" + tab);
+  for (const s of ["general", "zones", "network", "actions"]) $(s).classList.toggle("hidden", s !== tab);
+  if (tab === "network") loadNetwork();
+}
+addEventListener("hashchange", showTab);
+
+const field = (label, value, id) =>
+  el("div", { className: "field", id: id || "" }, el("b", { textContent: label }), el("span", { textContent: value ?? "—" }));
+function duration(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m";
+}
+const when = secs => secs ? new Date(secs * 1000).toLocaleString() : "not since the audioserver started";
+
+function render(s) {
+  status = s;
+  const a = s.audioserver, m = s.miniserver;
+  document.title = a.name + " · Audioserver";
+  $("h-name").textContent = a.name;
+  $("h-serial").textContent = a.serial;
+  $("h-version").textContent = a.version + (a.git_sha ? " (" + a.git_sha.slice(0, 7) + ")" : "");
+  uptimeBase = a.uptime_secs; uptimeAt = Date.now();
+  $("general-fields").replaceChildren(
+    field("Uptime", duration(a.uptime_secs), "uptime"), field("Hostname", a.hostname), field("Address", a.public_host),
+    field("Miniserver", m.paired ? (m.serial || "?") + " | Paired" : "Not paired"),
+    field("Last configuration", m.paired ? when(m.last_config) : "—"),
+    field("Admin page login", a.login ? "Password (user admin)" : "Open on the local network"));
+  const problems = s.diagnosis.problems || [];
+  $("problems").replaceChildren(problems.length
+    ? el("ul", { className: "problems" }, ...problems.map(p => el("li", { textContent: p })))
+    : el("span", { className: "allgood", textContent: "None: every zone has what it needs." }));
+  if (dirty.size === 0) renderZones();
+}
+setInterval(() => {
+  const u = $("uptime");
+  if (u) u.lastChild.textContent = duration(uptimeBase + (Date.now() - uptimeAt) / 1000);
+}, 30000);
+
+// Speakers found on the network. A zone bound by address alone reports its address as the
+// id and has no name: that one is not a discovered speaker other zones could pick.
+function speakers() {
+  const d = status.diagnosis, all = [];
+  for (const z of d.zones)
+    if (typeof z.speaker === "object" && !(z.speaker.id === z.speaker.host && !z.speaker.name))
+      all.push({ ...z.speaker, zone: z.zone });
+  for (const sp of d.unbound_speakers) all.push(sp);
+  const seen = new Set();
+  return all.filter(sp => !seen.has(sp.id) && seen.add(sp.id));
+}
+const kindLabel = k => (KINDS.find(x => x[0] === k) || [k, k])[1];
+
+function renderZones() {
+  const d = status.diagnosis, list = $("zone-list");
+  if (!d.zones.length) {
+    list.replaceChildren(el("p", { className: "muted",
+      textContent: "No zones yet: pair the audioserver with the Miniserver in Loxone Config first." }));
+    return;
+  }
+  const sps = speakers();
+  list.replaceChildren(...d.zones.map(z => zoneRow(z, status.bindings[z.zone] || {}, sps, d.cast_devices)));
+}
+
+function zoneRow(z, b, sps, casts) {
+  const other = zone => zone !== undefined && zone !== null && zone !== z.zone ? " (zone " + zone + ")" : "";
+  const spSel = el("select");
+  spSel.append(el("option", { value: "", textContent: "None" }));
+  const unbound = sps.filter(s => s.zone === undefined), bound = sps.filter(s => s.zone !== undefined);
+  for (const [label, group] of [["Not used by a zone", unbound], ["Used by a zone", bound]]) {
+    if (!group.length) continue;
+    const g = el("optgroup", { label });
+    for (const s of group) g.append(el("option", { value: "id:" + s.id,
+      textContent: s.name + " · " + kindLabel(s.kind) + " · " + s.host + other(s.zone) }));
+    spSel.append(g);
+  }
+  if (b.speaker_id && !sps.some(s => s.id === b.speaker_id))
+    spSel.append(el("option", { value: "id:" + b.speaker_id, textContent: b.speaker_id + " (not found on the network)" }));
+  spSel.append(el("option", { value: "manual", textContent: "Address and type…" }));
+  spSel.value = b.speaker_id ? "id:" + b.speaker_id : b.speaker_host ? "manual" : "";
+
+  const host = el("input", { placeholder: "IP address or host", value: b.speaker_host || "" });
+  const kind = el("select");
+  kind.append(el("option", { value: "", textContent: "Type…" }), ...KINDS.map(([v, t]) => el("option", { value: v, textContent: t })));
+  kind.value = b.speaker_kind || "";
+  const manual = el("div", { className: "manual" }, host, kind);
+  manual.classList.toggle("hidden", spSel.value !== "manual");
+
+  const castSel = el("select");
+  castSel.append(el("option", { value: "", textContent: "None" }));
+  for (const c of casts) castSel.append(el("option", { value: c.id, textContent: c.name + " · " + c.host + other(c.zone) }));
+  if (b.cast_device_id && !casts.some(c => c.id === b.cast_device_id))
+    castSel.append(el("option", { value: b.cast_device_id, textContent: b.cast_device_id + " (not found)" }));
+  castSel.value = b.cast_device_id || "";
+
+  const save = el("button", { className: "primary", textContent: "Save", disabled: true });
+  const recent = Date.now() - (savedAt[z.zone] || 0) < 8000;
+  const msg = el("div", { className: recent ? "msg ok" : "msg", textContent: recent ? "Saved" : "" });
+  const changed = () => {
+    dirty.add(z.zone); save.disabled = false; msg.textContent = "";
+    manual.classList.toggle("hidden", spSel.value !== "manual");
+  };
+  for (const i of [spSel, host, kind, castSel]) i.addEventListener("input", changed);
+  save.onclick = async () => {
+    const v = spSel.value;
+    const body = { speaker_id: "", speaker_host: "", speaker_kind: "", cast_device_id: castSel.value };
+    if (v.startsWith("id:")) {
+      body.speaker_id = v.slice(3);
+      // Keep a manual address set for this same speaker (mDNS unavailable).
+      if (b.speaker_id === body.speaker_id) { body.speaker_host = b.speaker_host || ""; body.speaker_kind = b.speaker_kind || ""; }
+    } else if (v === "manual") { body.speaker_host = host.value.trim(); body.speaker_kind = kind.value; }
+    save.disabled = true; msg.className = "msg"; msg.textContent = "Saving…";
+    try {
+      const s = await send("zones/" + z.zone, "PUT", body);
+      dirty.delete(z.zone); savedAt[z.zone] = Date.now(); render(s);
+    } catch (e) { save.disabled = false; msg.className = "msg err"; msg.textContent = e.message; }
+  };
+  const row = el("div", { className: "zone" },
+    el("div", {}, el("div", { className: "name", textContent: z.zone + " · " + z.name }),
+      el("div", { className: "muted", textContent: z.playing })),
+    el("div", {}, el("label", { className: "small", textContent: "Speaker" }), spSel, manual),
+    el("div", {}, el("label", { className: "small", textContent: "Cast device (radio)" }), castSel),
+    el("div", {}, el("label", { className: "small", textContent: " " }), save, msg));
+  row.dataset.zone = z.zone;
+  return row;
+}
+async function loadNetwork() {
+  try {
+    const n = await api("network"), i = n.interface;
+    $("net-fields").replaceChildren(field("Interface", i.interface), field("MAC address", i.mac),
+      field("Link", i.link ? i.link + (i.speed_mbps ? " · " + i.speed_mbps + " Mbit/s" : "") : null),
+      field("IP address", i.ip), field("Subnet mask", i.subnet_mask), field("Gateway", i.gateway),
+      field("DNS servers", i.dns.length ? i.dns.join(", ") : null), field("IP settings", "Set by the host"));
+    const p = n.ports;
+    $("port-fields").replaceChildren(field("Address clients use", n.public_host), field("Loxone App (TCP)", p.remote),
+      field("Miniserver (TCP)", p.miniserver), field("Loxone Config search (UDP)", p.discovery_udp),
+      field("Admin page (TCP)", p.admin ? p.admin + " and " + p.remote + "/admin/" : p.remote + "/admin/"));
+  } catch (e) { $("net-fields").replaceChildren(el("span", { className: "msg err", textContent: e.message })); }
+  if (!status) return;
+  const rows = [];
+  for (const s of speakers()) rows.push([s.name, kindLabel(s.kind), s.host, s.zone ?? "—"]);
+  for (const c of status.diagnosis.cast_devices) rows.push([c.name, "Google Cast", c.host, c.zone ?? "—"]);
+  $("devices").replaceChildren(...(rows.length
+    ? rows.map(r => el("tr", {}, ...r.map(v => el("td", { textContent: v }))))
+    : [el("tr", {}, el("td", { colSpan: 4, className: "muted", textContent: "Nothing found yet." }))]));
+}
+
+function confirmBox(title, text, yes, danger) {
+  return new Promise(done => {
+    const d = $("confirm");
+    $("c-title").textContent = title; $("c-text").textContent = text;
+    $("c-yes").textContent = yes; $("c-yes").className = danger ? "danger" : "primary";
+    $("c-yes").onclick = () => { d.close(); done(true); };
+    $("c-no").onclick = () => { d.close(); done(false); };
+    d.oncancel = () => done(false);
+    d.showModal();
+  });
+}
+function note(id, text, cls = "") { $(id).className = "msg " + cls; $(id).textContent = text; }
+
+async function waitForRestart(id) {
+  note(id, "Restarting…");
+  await sleep(3000);
+  for (let i = 0; i < 60; i++) {
+    try { render(await api("status")); note(id, "Running again.", "ok"); return; } catch { await sleep(2000); }
+  }
+  note(id, "Not back after two minutes. Without a supervisor (a container restart policy) it stays stopped.", "err");
+}
+async function action(id, path, title, text, yes, danger) {
+  if (!await confirmBox(title, text, yes, danger)) return;
+  try { await send(path, "POST", { confirm: true }); await waitForRestart(id); }
+  catch (e) { note(id, e.message, "err"); }
+}
+
+$("a-rescan").onclick = async () => {
+  $("a-rescan").disabled = true; note("m-rescan", "Searching…");
+  try {
+    const s = await send("rescan", "POST", {});
+    dirty.clear(); render(s); loadNetwork();
+    note("m-rescan", speakers().length + " speakers and " + s.diagnosis.cast_devices.length + " Cast devices known.", "ok");
+  } catch (e) { note("m-rescan", e.message, "err"); }
+  $("a-rescan").disabled = false;
+};
+$("a-update").onclick = async () => {
+  note("m-update", "Checking…");
+  try {
+    const u = await api("update"), date = u.latest_date ? new Date(u.latest_date).toLocaleDateString() : "";
+    if (u.state === "up_to_date") note("m-update", "Up to date.", "ok");
+    else if (u.state === "available") note("m-update", "A newer version is available (" + u.commits_behind +
+      " changes, " + date + "). Update by pulling the new image: for a MikroTik App, restart the app.", "err");
+    else note("m-update", "Latest version: " + (u.latest_sha || "").slice(0, 7) + " from " + date +
+      ". This build's own version is not known (a local build).");
+  } catch (e) { note("m-update", e.message, "err"); }
+};
+async function loadLogs() {
+  const pre = $("logs");
+  pre.textContent = await api("logs").catch(e => e.message);
+  pre.scrollTop = pre.scrollHeight;
+}
+$("a-logs").onclick = () => { $("log-box").classList.remove("hidden"); loadLogs(); };
+$("a-logs-refresh").onclick = loadLogs;
+$("a-download").onclick = () => { location.href = base + "api/logs?download=1"; };
+$("a-restart").onclick = () => action("m-restart", "restart", "Restart the audioserver?",
+  "Playback stops and the Loxone App reconnects. Without a supervisor (container restart policy) the audioserver stays stopped.",
+  "Restart", false);
+$("a-unpair").onclick = () => action("m-unpair", "unpair", "Unpair from the Miniserver?",
+  "The Miniserver can no longer use this audioserver until it is paired again in Loxone Config. The old pairing key is kept as a backup file.",
+  "Unpair", true);
+$("a-reset").onclick = () => action("m-reset", "factory-reset", "Reset to factory settings?",
+  "This unpairs the audioserver and removes every zone setting: speakers, Cast devices, favorites and volumes. A backup of the configuration file is kept.",
+  "Factory reset", true);
+
+async function refresh() {
+  try { render(await api("status")); $("load-error").classList.add("hidden"); }
+  catch (e) {
+    $("load-error-text").textContent = "Cannot reach the audioserver: " + e.message;
+    $("load-error").classList.remove("hidden");
+  }
+}
+showTab(); refresh(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>

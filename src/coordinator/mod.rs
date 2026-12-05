@@ -4,6 +4,7 @@
 //! [`crate::zone_publish`]. Loxone presentation (cover proxy, UI envelope) is
 //! [`crate::zone_enrich`]. Connect-time snapshots are [`crate::connect_bootstrap`].
 
+mod admin;
 mod browse;
 mod cast;
 mod config;
@@ -87,6 +88,7 @@ pub async fn run(
                 let Some(cmd) = cmd else { break };
                 match cmd {
             IoCommand::LoxoneSetConfig { raw, parsed } => {
+                crate::admin::note_config_received();
                 config::handle_loxone_set_config(
                     raw,
                     parsed,
@@ -275,6 +277,56 @@ pub async fn run(
                 let _ = sender.send(result);
             }
             IoCommand::Diagnosis(reply) => {
+                let _ = reply.send(diagnosis::gather(
+                    &mac_id,
+                    serial_with_config.is_some(),
+                    &zones,
+                    &discovered_speakers,
+                    &speaker_manager,
+                    &cast_manager,
+                ));
+            }
+            IoCommand::SetZoneBinding {
+                player_id,
+                binding,
+                reply,
+            } => {
+                let result = admin::set_zone_binding(
+                    player_id,
+                    binding,
+                    &mut speaker_manager,
+                    &discovered_speakers,
+                    &mut cast_manager,
+                    &mut registry,
+                    &zones,
+                    &mac_id,
+                    &cover_proxy_base,
+                    &events,
+                )
+                .await
+                .map(|()| {
+                    diagnosis::gather(
+                        &mac_id,
+                        serial_with_config.is_some(),
+                        &zones,
+                        &discovered_speakers,
+                        &speaker_manager,
+                        &cast_manager,
+                    )
+                });
+                let _ = reply.send(result);
+            }
+            IoCommand::SpeakersFound { speakers, reply } => {
+                speaker::handle_speaker_event(
+                    SpeakerEvent::Discovered(speakers),
+                    &mut speaker_manager,
+                    &mut discovered_speakers,
+                    &mut registry,
+                    &zones,
+                    &mac_id,
+                    &cover_proxy_base,
+                    &events,
+                );
                 let _ = reply.send(diagnosis::gather(
                     &mac_id,
                     serial_with_config.is_some(),
@@ -631,6 +683,75 @@ mod io_command_tests {
         assert_eq!(v["audioserver"]["serial"], "504F94000002");
         assert!(v["zones"].is_array());
 
+        coordinator.abort();
+    }
+
+    #[tokio::test]
+    async fn admin_sets_and_clears_a_zone_binding() {
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        let app_config = AppConfig::new("504F94FF1BB3".into(), None, None, None).unwrap();
+        let (tx, rx) = mpsc::channel(8);
+        let (events, _) = broadcast::channel(8);
+        let coordinator = tokio::spawn(async move {
+            let _ = run(
+                app_config,
+                rx,
+                mpsc::channel(8),
+                events,
+                new_hw_channel_ids(),
+            )
+            .await;
+        });
+        let raw = br#"[{"504F94FF1BB3":{"master":"504F94000002","ip":"x","port":80,"language":"ENU","blinkpos":0,"autoUpdate":120,"unitTemperature":"C","name":"AS","errortts":false,"uuid":"srv","pwHash":"","players":[{"uuid":"zone-uuid-1","playerid":1,"speakerConfig":4,"bt":"on","outputs":[]}],"extensions":[],"groups":[]}}]"#.to_vec();
+        let parsed: crate::loxone_config::SerialWithConfig = serde_json::from_slice(&raw).unwrap();
+        tx.send(IoCommand::LoxoneSetConfig { raw, parsed })
+            .await
+            .unwrap();
+
+        let set = |cast: &str| {
+            let (reply, rx) = oneshot::channel();
+            let command = IoCommand::SetZoneBinding {
+                player_id: 1,
+                binding: crate::config::ZoneBinding {
+                    cast_device_id: Some(cast.into()),
+                    ..Default::default()
+                },
+                reply,
+            };
+            (command, rx)
+        };
+        let (command, reply) = set("cast-1");
+        tx.send(command).await.unwrap();
+        let report = tokio::time::timeout(Duration::from_secs(2), reply)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("binding accepted");
+        let v = serde_json::to_value(report).unwrap();
+        assert_eq!(v["zones"][0]["cast_device"]["id"], "cast-1");
+
+        let (command, reply) = set("");
+        tx.send(command).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), reply)
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("clear accepted");
+        assert_eq!(
+            crate::config::ZoneConfig::get().binding(1),
+            crate::config::ZoneBinding::default()
+        );
+
+        // Zone 2 is not in the Loxone configuration.
+        let (reply_tx, reply) = oneshot::channel();
+        tx.send(IoCommand::SetZoneBinding {
+            player_id: 2,
+            binding: Default::default(),
+            reply: reply_tx,
+        })
+        .await
+        .unwrap();
+        assert!(reply.await.unwrap().is_err());
         coordinator.abort();
     }
 

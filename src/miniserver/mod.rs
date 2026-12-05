@@ -64,7 +64,7 @@ pub fn init_heartbeat() {
     let _ = HEARTBEAT_START.set(Instant::now());
 }
 
-fn heartbeat_uptime_secs() -> usize {
+pub(crate) fn heartbeat_uptime_secs() -> usize {
     HEARTBEAT_START
         .get()
         .map(|start| start.elapsed().as_secs() as usize)

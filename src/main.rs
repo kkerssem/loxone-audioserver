@@ -7,6 +7,8 @@ mod qobuz;
 
 mod radio;
 
+#[cfg(feature = "miniserver")]
+mod admin;
 mod app_config;
 mod cast;
 mod command_audit;
@@ -66,6 +68,12 @@ struct Args {
         value_parser = clap::builder::BoolishValueParser::new()
     )]
     log_timestamps: bool,
+    /// Port of the admin web page (also at /admin/ on 7091); 0 serves it on 7091 only
+    #[arg(long, env = "AUDIOSERVER_ADMIN_PORT", default_value_t = admin::DEFAULT_PORT)]
+    admin_port: u16,
+    /// Password for the admin page (user `admin`); without one the page is open on the LAN
+    #[arg(long, env = "AUDIOSERVER_ADMIN_PASSWORD", hide_env_values = true)]
+    admin_password: Option<String>,
     #[command(subcommand)]
     command: Option<Command>,
 }
@@ -147,17 +155,11 @@ async fn main() -> Result<()> {
             .exit();
     };
 
-    // Container runtimes such as RouterOS add their own timestamp to each log line.
-    let timestamps = args.log_timestamps;
-    // No colour codes when the output is not a terminal (container logs, files).
-    let fmt = tracing_subscriber::fmt()
-        .with_env_filter(tracing_env_filter())
-        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()));
-    if timestamps {
-        fmt.init();
-    } else {
-        fmt.without_time().init();
-    }
+    init_logging(args.log_timestamps);
+    admin::init(admin::Settings {
+        port: (args.admin_port != 0).then_some(args.admin_port),
+        password: non_empty(args.admin_password),
+    });
 
     run_serve_daemon(
         serial,
@@ -167,6 +169,27 @@ async fn main() -> Result<()> {
         shutdown,
     )
     .await
+}
+
+/// Log to stdout, and keep the last lines in memory for the admin page.
+fn init_logging(timestamps: bool) {
+    use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Layer};
+    // No colour codes when the output is not a terminal (container logs, files).
+    let stdout = fmt::layer().with_ansi(std::io::IsTerminal::is_terminal(&std::io::stdout()));
+    // Container runtimes such as RouterOS add their own timestamp to each log line.
+    let stdout = if timestamps {
+        stdout.boxed()
+    } else {
+        stdout.without_time().boxed()
+    };
+    let kept = fmt::layer()
+        .with_ansi(false)
+        .with_writer(admin::logs::LogBuffer);
+    tracing_subscriber::registry()
+        .with(tracing_env_filter())
+        .with(stdout)
+        .with(kept)
+        .init();
 }
 
 async fn run_serve_daemon(
@@ -210,6 +233,15 @@ async fn run_serve_daemon(
         coordinator::run(cfg, to_coordinator, (speaker_tx, speaker_rx), events, hw).await
     });
 
+    let admin_port = admin::Settings::port_from_init();
+    let admin_cfg = app_config.clone();
+    let admin_api = from_api.clone();
+    let admin = tokio::spawn(async move {
+        if let Some(port) = admin_port {
+            admin::start(port, admin_cfg, admin_api).await;
+        }
+    });
+
     let ms_cfg = app_config.clone();
     let ms_api = from_api.clone();
     let ms_events = from_all.clone();
@@ -226,8 +258,12 @@ async fn run_serve_daemon(
         "loxone audioserver daemon running"
     );
 
-    shutdown.await?;
+    tokio::select! {
+        stopped = shutdown => stopped?,
+        () = admin::restart_requested() => info!("restart requested from the admin page"),
+    }
     info!("loxone audioserver daemon stopping");
+    admin.abort();
     coordinator.abort();
     miniserver.abort();
     remote.abort();

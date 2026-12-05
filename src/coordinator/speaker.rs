@@ -177,7 +177,7 @@ pub(crate) fn handle_speaker_event(
                         speaker_id = %speaker.id,
                         name = %speaker.name,
                         host = %speaker.host,
-                        "speaker not bound to any zone; set speaker_id on its zone in audioserver-config.json"
+                        "speaker not bound to any zone; pick it for its zone on the admin page"
                     );
                 }
             }

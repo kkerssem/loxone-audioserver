@@ -17,6 +17,9 @@ RUN mkdir src && echo 'fn main() {}' > src/main.rs \
 # 2. The crate. A code change only rebuilds from here. The sources are touched because COPY
 #    keeps their original timestamps, which can be older than the stub build above.
 COPY src src
+# The commit the admin page's update check compares with GitHub (CI passes github.sha).
+ARG GIT_SHA=""
+ENV AUDIOSERVER_GIT_SHA=$GIT_SHA
 RUN find src -type f -exec touch {} + \
  && cargo build --release --locked \
  && mkdir /out && cp target/release/loxone-audioserver /out/ \
@@ -30,12 +33,13 @@ COPY --from=build /out/loxone-audioserver /loxone-audioserver
 # the working directory, so they all land in the /data volume.
 WORKDIR /data
 VOLUME /data
-EXPOSE 7091/tcp 7095/tcp 7070/udp
+# 80: admin web page (AUDIOSERVER_ADMIN_PORT; also at /admin/ on 7091)
+EXPOSE 80/tcp 7091/tcp 7095/tcp 7070/udp
 # Same discovery name as the earlier image, which passed --name "Loxone Audioserver".
 ENV RUST_LOG=info AUDIOSERVER_NAME="Loxone Audioserver"
-# Settings come from AUDIOSERVER_SERIAL (required), AUDIOSERVER_NAME, AUDIOSERVER_HOSTNAME and
-# AUDIOSERVER_PUBLIC_HOST, or from the matching --flags after the image name: the binary is the
-# entrypoint, as in the earlier image, so `run IMAGE --serial X --public-host Y` keeps working.
+# Settings come from AUDIOSERVER_SERIAL (required), AUDIOSERVER_NAME, AUDIOSERVER_HOSTNAME,
+# AUDIOSERVER_PUBLIC_HOST, AUDIOSERVER_ADMIN_PORT and AUDIOSERVER_ADMIN_PASSWORD, or from the
+# matching --flags after the image name: the binary is the entrypoint, as in the earlier image, so `run IMAGE --serial X --public-host Y` keeps working.
 # Keep the healthcheck in sync with mikrotik/loxone-audioserver.yaml.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s CMD ["/loxone-audioserver", "health"]
 ENTRYPOINT ["/loxone-audioserver"]
