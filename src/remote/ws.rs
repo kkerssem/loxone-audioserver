@@ -52,6 +52,7 @@ async fn serve(
         .allow_headers([header::CONTENT_TYPE, header::ACCEPT])
         .allow_origin(Any);
 
+    let admin = crate::admin::router(app_config.clone(), from_api.clone());
     let app_state = AppState {
         app_config,
         client: Client::new(),
@@ -77,7 +78,14 @@ async fn serve(
         )
         .fallback(unmatched_http)
         .layer(cors)
-        .with_state(app_state);
+        .with_state(app_state)
+        // After the CORS layer: other sites must not call the admin API from a browser.
+        .nest("/admin", admin)
+        // The nested page answers on `/admin` only.
+        .route(
+            "/admin/",
+            get(|| async { axum::response::Redirect::permanent("/admin") }),
+        );
 
     let listener = TcpListener::bind("0.0.0.0:7091")
         .await

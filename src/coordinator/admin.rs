@@ -1,0 +1,141 @@
+//! Admin page commands: set a zone's speaker and Cast device, take in a fresh speaker browse.
+//! Both answer with the same report as `audio/cfg/diagnosis`, so the page shows the result.
+
+use tokio::sync::broadcast;
+use tracing::info;
+
+use crate::{
+    cast::CastPlaybackManager,
+    config::{ZoneBinding, ZoneConfig},
+    loxone_config::ZoneDescriptor,
+    player_state::Playerid,
+    remote::IoEvent,
+    speaker::{SpeakerKind, SpeakerManager},
+    zone_registry::ZoneRegistry,
+};
+
+use super::{cast::release_cast_zone, speaker::sync_speakers};
+
+/// Check a binding from the admin page against the Loxone zones; returns it normalized.
+pub(crate) fn validate_binding(
+    zones: &[ZoneDescriptor],
+    player_id: usize,
+    binding: &ZoneBinding,
+) -> Result<ZoneBinding, String> {
+    if !zones.iter().any(|z| z.player_id == player_id) {
+        return Err(format!(
+            "zone {player_id} is not in the Loxone configuration"
+        ));
+    }
+    let binding = binding.normalized();
+    if let Some(kind) = &binding.speaker_kind {
+        kind.parse::<SpeakerKind>()
+            .map_err(|_| format!("unknown speaker type {kind:?}"))?;
+    }
+    if binding.speaker_host.is_some()
+        && binding.speaker_id.is_none()
+        && binding.speaker_kind.is_none()
+    {
+        return Err("a speaker address needs a speaker type".into());
+    }
+    Ok(binding)
+}
+
+/// Save the zone's binding and apply it: rebind the speaker poll, and stop Cast radio that
+/// plays on a Cast device the zone no longer uses.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn set_zone_binding(
+    player_id: usize,
+    binding: ZoneBinding,
+    speakers: &mut SpeakerManager,
+    discovered: &[crate::speaker::DiscoveredSpeaker],
+    cast_manager: &mut CastPlaybackManager,
+    registry: &mut ZoneRegistry,
+    zones: &[ZoneDescriptor],
+    audioserver_serial: &str,
+    cover_proxy_base: &str,
+    events: &broadcast::Sender<IoEvent>,
+) -> Result<(), String> {
+    let binding = validate_binding(zones, player_id, &binding)?;
+    let before = ZoneConfig::get().binding(player_id);
+    ZoneConfig::set_binding(player_id, &binding).map_err(|e| e.to_string())?;
+    sync_speakers(speakers, discovered);
+    if before.cast_device_id != binding.cast_device_id && cast_manager.zone_is_radio(player_id) {
+        let playerid = Playerid(player_id);
+        cast_manager.stop_zone(playerid).await.ok();
+        release_cast_zone(
+            playerid,
+            registry,
+            zones,
+            audioserver_serial,
+            cover_proxy_base,
+            events,
+        );
+    }
+    info!(
+        player_id,
+        speaker_id = binding.speaker_id.as_deref().unwrap_or(""),
+        speaker_host = binding.speaker_host.as_deref().unwrap_or(""),
+        cast_device_id = binding.cast_device_id.as_deref().unwrap_or(""),
+        "zone binding changed"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn zones() -> Vec<ZoneDescriptor> {
+        vec![ZoneDescriptor {
+            player_id: 6,
+            uuid: "u6".into(),
+            name: "Study".into(),
+        }]
+    }
+
+    #[test]
+    fn a_binding_for_an_unknown_zone_is_refused() {
+        let err = validate_binding(&zones(), 7, &ZoneBinding::default()).unwrap_err();
+        assert!(err.contains("zone 7"), "{err}");
+    }
+
+    #[test]
+    fn an_unknown_speaker_type_is_refused() {
+        let binding = ZoneBinding {
+            speaker_host: Some("10.0.0.30".into()),
+            speaker_kind: Some("sonos".into()),
+            ..Default::default()
+        };
+        let err = validate_binding(&zones(), 6, &binding).unwrap_err();
+        assert!(err.contains("sonos"), "{err}");
+    }
+
+    #[test]
+    fn an_address_without_a_type_is_refused() {
+        let binding = ZoneBinding {
+            speaker_host: Some("10.0.0.30".into()),
+            ..Default::default()
+        };
+        assert!(validate_binding(&zones(), 6, &binding).is_err());
+        // With a discovered speaker id the address only overrides where to reach it.
+        let binding = ZoneBinding {
+            speaker_id: Some("84:17:15:00:00:01".into()),
+            speaker_host: Some("10.0.0.30".into()),
+            ..Default::default()
+        };
+        assert!(validate_binding(&zones(), 6, &binding).is_ok());
+    }
+
+    #[test]
+    fn blank_fields_are_cleared() {
+        let binding = ZoneBinding {
+            speaker_id: Some(" ".into()),
+            cast_device_id: Some(" cast-6 ".into()),
+            ..Default::default()
+        };
+        let ok = validate_binding(&zones(), 6, &binding).unwrap();
+        assert_eq!(ok.speaker_id, None);
+        assert_eq!(ok.cast_device_id.as_deref(), Some("cast-6"));
+    }
+}

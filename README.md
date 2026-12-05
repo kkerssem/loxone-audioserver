@@ -44,7 +44,9 @@ Assign zones/players; the Miniserver sends `setconfig` with `playerid` values, a
 
 ### 3. Map zones to speakers
 
-Edit `audioserver.players[]` in `audioserver-config.json`:
+Open the **admin page** at `http://<audioserver>/` (or `http://<audioserver>:7091/admin/`) and pick, per zone, the speaker and the Cast device on the **Zones** tab; changes apply at once. The page also shows the status, the network, the logs, and has restart / unpair / factory reset actions: see [docs/admin.md](docs/admin.md).
+
+The page writes `audioserver.players[]` in `audioserver-config.json`, which can also be edited by hand (stop the audioserver first):
 
 | Field | Description |
 |-------|-------------|
@@ -56,7 +58,7 @@ Edit `audioserver.players[]` in `audioserver-config.json`:
 | `speaker_host` | Optional manual IP/host for the speaker (overrides discovery) |
 | `speaker_kind` | Needed only with `speaker_host` when mDNS cannot see the speaker: `kef_stream800`, `naim_stream800`, `kef_legacy` or `beo` (Bang & Olufsen BeoLink, e.g. Beoplay M3; its API is on port 8080 of that host) |
 
-**Speakers** are found on the LAN via mDNS and logged at startup as `speaker discovered` with their `speaker_id`. A zone whose Loxone name equals a speaker's name (for example a zone called "Mu-so Qb") is bound automatically and the `speaker_id` is saved; otherwise copy the id from the log into that zone's row. A discovered speaker that no zone points to is logged once as a warning, `speaker not bound to any zone`: until it is bound, the Loxone App does not show what plays from the speaker's own app. Bang & Olufsen speakers are found via `_beocore._tcp`; their `speaker_id` is the B&O id (`<type>.<item>.<serial>@products.bang-olufsen.com`).
+**Speakers** are found on the LAN via mDNS and logged at startup as `speaker discovered` with their `speaker_id`. A zone whose Loxone name equals a speaker's name (for example a zone called "Mu-so Qb") is bound automatically and the `speaker_id` is saved; otherwise pick it on the admin page (or copy the id from the log into that zone's row). A discovered speaker that no zone points to is logged once as a warning, `speaker not bound to any zone`: until it is bound, the Loxone App does not show what plays from the speaker's own app. Bang & Olufsen speakers are found via `_beocore._tcp`; their `speaker_id` is the B&O id (`<type>.<item>.<serial>@products.bang-olufsen.com`).
 
 Find a Cast device id on macOS:
 
@@ -138,13 +140,13 @@ With Apple's `container` CLI:
 
 ```bash
 container run -d --name loxone-audioserver \
-  -p 7091:7091 -p 7095:7095 -p 7070:7070/udp \
+  -p 8080:80 -p 7091:7091 -p 7095:7095 -p 7070:7070/udp \
   -v loxone-data:/data \
   -e AUDIOSERVER_SERIAL=504F94FF1BB3 -e AUDIOSERVER_PUBLIC_HOST=<host-ip> \
   ghcr.io/<owner>/loxone-audioserver:latest
 ```
 
-Settings are environment variables: `AUDIOSERVER_SERIAL` (required), `AUDIOSERVER_NAME` (the image sets `Loxone Audioserver`), `AUDIOSERVER_HOSTNAME` and `AUDIOSERVER_PUBLIC_HOST` match the `--serial`, `--name`, `--hostname` and `--public-host` options, which can also be given after the image name. `LOG_TIMESTAMPS=false` (or `no`, `0`, `off`) leaves the timestamp off log lines for runtimes that add their own. The image's health check runs `loxone-audioserver health`, which checks that ports 7091 and 7095 accept connections.
+Settings are environment variables: `AUDIOSERVER_SERIAL` (required), `AUDIOSERVER_NAME` (the image sets `Loxone Audioserver`), `AUDIOSERVER_HOSTNAME` and `AUDIOSERVER_PUBLIC_HOST` match the `--serial`, `--name`, `--hostname` and `--public-host` options, which can also be given after the image name. `AUDIOSERVER_ADMIN_PORT` (default 80, `0` for 7091 only) and `AUDIOSERVER_ADMIN_PASSWORD` (login `admin` for the admin page; unset leaves it open on the LAN) match `--admin-port` and `--admin-password`. `LOG_TIMESTAMPS=false` (or `no`, `0`, `off`) leaves the timestamp off log lines for runtimes that add their own. The image's health check runs `loxone-audioserver health`, which checks that ports 7091 and 7095 accept connections.
 
 Cast and speaker discovery use mDNS, which only reaches the LAN when the container is on it: with host networking on a Linux host, or with its own LAN address as in the MikroTik App below. Apple's `container` runs containers on a separate virtual network, so there set `speaker_host` and `speaker_kind` per zone.
 
@@ -165,7 +167,7 @@ The file contains no secrets. The Miniserver pairing key (`private.pem`) is crea
    /app/add yaml=[/file/get loxone-audioserver.yaml contents]
    # only for a VLAN on a vlan-filtering bridge; leave out for the untagged LAN (PVID 1)
    /app/set loxone-audioserver network-pvid=<vlan-id>
-   # no RouterOS reverse proxy: the app has no web page for it, and with use-https=yes it never starts
+   # no RouterOS reverse proxy: open the admin page directly at http://<app address>/; with use-https=yes the app never starts
    /app/set loxone-audioserver use-https=no
    ```
 
@@ -181,6 +183,8 @@ The file contains no secrets. The Miniserver pairing key (`private.pem`) is crea
    If this is a new address for an existing audioserver, update it in Loxone Config.
 
 5. **Check it runs:** the log shows `loxone audioserver daemon running` with your serial, and the health check (`loxone-audioserver health`) turns healthy once ports 7091 and 7095 accept connections.
+
+6. **Open the admin page** at `http://<app address>/` to see the status and pick the speaker and Cast device for each zone. To require a login, set `AUDIOSERVER_ADMIN_PASSWORD` in the app's environment (user `admin`).
 
 ### Moving an existing install
 

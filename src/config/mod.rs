@@ -52,6 +52,17 @@ impl Default for AudioserverConfigFile {
     }
 }
 
+/// Which device mappings on disk [`AudioserverConfigFile::update_keeping`] puts back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// Restore mappings an in-memory row lost (every normal update).
+    Mappings,
+    /// As `Mappings`, except for these players, whose rows the edit sets exactly.
+    MappingsExcept(Vec<usize>),
+    /// Restore nothing: the edit replaces the file's players (factory reset).
+    Nothing,
+}
+
 static CACHE: LazyLock<RwLock<AudioserverConfigFile>> =
     LazyLock::new(|| RwLock::new(AudioserverConfigFile::default()));
 
@@ -95,11 +106,28 @@ impl AudioserverConfigFile {
     where
         F: FnOnce(&mut Self) -> Result<R>,
     {
-        let on_disk = Self::load_preserved_from_disk();
+        Self::update_keeping(Keep::Mappings, f)
+    }
+
+    /// [`Self::update`] where `keep` says which device mappings on disk the edit may clear.
+    /// A normal update restores mappings an in-memory row lost; an edit that clears a mapping
+    /// on purpose (the admin page) must name the players it owns, or the clear is undone.
+    pub fn update_keeping<F, R>(keep: Keep, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Self) -> Result<R>,
+    {
+        let on_disk = match keep {
+            Keep::Nothing => None,
+            _ => Self::load_preserved_from_disk(),
+        };
         let mut guard = CACHE.write().expect("config lock");
         let out = f(&mut guard)?;
         if let Some(ref disk) = on_disk {
-            Self::apply_preserved_from_disk(&mut guard, disk);
+            let edited = match &keep {
+                Keep::MappingsExcept(ids) => ids.as_slice(),
+                _ => &[],
+            };
+            Self::apply_preserved_from_disk(&mut guard, disk, edited);
         }
         guard.save_to_disk()?;
         Ok(out)
@@ -111,7 +139,7 @@ impl AudioserverConfigFile {
         *CACHE.write().expect("config lock") = self.clone();
         let mut guard = CACHE.write().expect("config lock");
         if let Some(ref disk) = preserved {
-            Self::apply_preserved_from_disk(&mut guard, disk);
+            Self::apply_preserved_from_disk(&mut guard, disk, &[]);
         }
         guard.save_to_disk()
     }
@@ -178,7 +206,12 @@ impl AudioserverConfigFile {
     }
 
     /// When in-memory player rows lost device mappings, restore from disk before saving.
-    fn apply_preserved_from_disk(file: &mut AudioserverConfigFile, disk: &AudioserverConfigFile) {
+    /// Players in `edited` keep exactly what the edit left.
+    fn apply_preserved_from_disk(
+        file: &mut AudioserverConfigFile,
+        disk: &AudioserverConfigFile,
+        edited: &[usize],
+    ) {
         if file.audioserver.players.is_empty() {
             if disk
                 .audioserver
@@ -196,6 +229,9 @@ impl AudioserverConfigFile {
         }
 
         for disk_player in &disk.audioserver.players {
+            if edited.contains(&disk_player.player_id) {
+                continue;
+            }
             if let Some(mem_player) = file
                 .audioserver
                 .players

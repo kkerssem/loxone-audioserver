@@ -262,6 +262,17 @@ pub enum IoCommand {
     },
     /// `audio/cfg/diagnosis`: zones, speakers and Cast devices as the audioserver sees them.
     Diagnosis(oneshot::Sender<crate::coordinator::DiagnosisReport>),
+    /// Admin page: set a zone's speaker and Cast device (blank fields clear them).
+    SetZoneBinding {
+        player_id: usize,
+        binding: crate::config::ZoneBinding,
+        reply: oneshot::Sender<Result<crate::coordinator::DiagnosisReport, String>>,
+    },
+    /// Admin page: speakers found by a browse it started; answered once they are taken in.
+    SpeakersFound {
+        speakers: Vec<crate::speaker::DiscoveredSpeaker>,
+        reply: oneshot::Sender<crate::coordinator::DiagnosisReport>,
+    },
     /// Play a Qobuz item (`qobuz:album:…`, `qobuz:track:…`, …) on the zone's speaker.
     PlayServiceItem {
         player_id: Playerid,

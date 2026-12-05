@@ -19,8 +19,9 @@
 # after /app/add and before /app/enable: /app/set loxone-audioserver network-pvid=<vlan-id>
 # (it is not a YAML field).
 #
-# Also set /app/set loxone-audioserver use-https=no before enabling: the app has no web page
-# for RouterOS's reverse proxy, and with the default use-https=yes it never starts.
+# Also set /app/set loxone-audioserver use-https=no before enabling: with the default
+# use-https=yes it never starts. The admin page is served directly on the app's address
+# (http://<address>/, port 80), not through RouterOS's reverse proxy.
 # The image package on ghcr.io must be public; the app pulls without a registry login.
 
 name: loxone-audioserver
@@ -65,6 +66,10 @@ services:
       # optional: address clients use for covers and voice messages on 7091; empty means the
       # app's own address, which is what you want on its own VETH
       AUDIOSERVER_PUBLIC_HOST: ""
+      # admin web page port (status, zone ↔ speaker mapping); 0 serves it on 7091/admin/ only
+      AUDIOSERVER_ADMIN_PORT: "80"
+      # optional: password for the admin page (user admin); empty leaves it open on the LAN
+      AUDIOSERVER_ADMIN_PASSWORD: ""
       # RouterOS adds its own timestamp to each log line
       LOG_TIMESTAMPS: "false"
       RUST_LOG: info

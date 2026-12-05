@@ -21,7 +21,7 @@ pub const PRIVATE_KEY_FILE: &str = "private.pem";
 static TEST_PRIVATE_KEY_PATH: std::sync::LazyLock<std::sync::RwLock<Option<PathBuf>>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
 
-fn private_key_path() -> PathBuf {
+pub(crate) fn private_key_path() -> PathBuf {
     #[cfg(test)]
     if let Ok(guard) = TEST_PRIVATE_KEY_PATH.read() {
         if let Some(path) = guard.as_ref() {

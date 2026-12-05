@@ -8,6 +8,7 @@ Read order for contributors and coding agents:
 4. **[miniserver-protocol.md](miniserver-protocol.md)** — 7095 pairing, `setconfig`, secure session
 5. **[radio-cast.md](radio-cast.md)** — TuneIn / custom radio over Google Cast
 6. **[speakers/](speakers/README.md)** — KEF, Naim and B&O speaker APIs the audioserver controls
+7. **[admin.md](admin.md)** — Admin web page: status, zone ↔ speaker mapping, actions
 
 ## Deep dives
 
