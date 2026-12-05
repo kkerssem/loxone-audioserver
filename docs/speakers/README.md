@@ -30,6 +30,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 - **Pause is often a toggle.** Read the state first and only send it when it moves the player the right way; a second pause shortly after the first must not undo it.
 - **Live radio has no pause on StreamUnlimited.** The audioserver stops it and replays it on play.
 - **A Cast stream can't be restarted by anyone but its Cast sender**, on any of these platforms.
+- **A sleeping speaker forgets what it played.** In standby it reports an empty player, and after waking `play` has nothing to start. The audioserver keeps the zone's last station or Qobuz item in `audioserver-config.json` (`players[].last_played`, with the speaker's `mediaRoles`). While the speaker sleeps, the zone shows that item instead of "No Music Selected", and Play wakes the speaker and plays it again (KEF and Naim).
 - **Speakers report changes late.** After a volume step or a toggle, take the commanded value as current for a few seconds.
 - **Never log or commit** stream URLs (Qobuz URLs are signed with the account id), account names, serials, MAC or home network addresses. Sanitize captures before adding them to [`tests/fixtures/speakers/`](../../tests/fixtures/speakers/).
 

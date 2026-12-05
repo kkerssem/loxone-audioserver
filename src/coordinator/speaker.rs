@@ -7,9 +7,9 @@ use tracing::{debug, info, warn};
 
 use crate::{
     cast::CastPlaybackManager,
-    config::ZoneConfig,
+    config::{LastPlayed, ZoneConfig},
     loxone_config::ZoneDescriptor,
-    player_state::Playerid,
+    player_state::{Mode, PlayerState, Playerid},
     remote::{IoCommand, IoEvent},
     speaker::{
         binding::{auto_bind_by_name, is_bound, resolve_targets, ZoneSpeakerTarget},
@@ -185,6 +185,7 @@ pub(crate) fn handle_speaker_event(
         SpeakerEvent::Status { player_id, status } => publish_speaker_status(
             Playerid(player_id),
             &status,
+            manager.kind(player_id),
             registry,
             zones,
             audioserver_serial,
@@ -197,9 +198,11 @@ pub(crate) fn handle_speaker_event(
 /// Mirror a speaker poll into the zone registry. Skipped entirely while a Cast radio session
 /// owns the zone, so the speaker's own volume does not overwrite the level set during radio;
 /// the manager is refreshed when the session ends (see the coordinator loop).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn publish_speaker_status(
     playerid: Playerid,
     status: &SpeakerStatus,
+    kind: Option<SpeakerKind>,
     registry: &mut ZoneRegistry,
     zones: &[ZoneDescriptor],
     audioserver_serial: &str,
@@ -226,8 +229,17 @@ pub(crate) fn publish_speaker_status(
             }
         }
     }
+    let mut state = status_to_player_state(playerid, status);
+    if let Some(kind) = kind {
+        remember_last_played(playerid, status, kind);
+        if status.power == SpeakerPower::Standby {
+            if let Some(last) = stored_last_played(playerid, kind) {
+                show_last_played(&mut state, &last);
+            }
+        }
+    }
     let state = enrich_zone_state(
-        status_to_player_state(playerid, status),
+        state,
         playerid,
         zone_name_for(zones, playerid.0),
         None,
@@ -243,6 +255,99 @@ pub(crate) fn publish_speaker_status(
     apply_zone_update(registry, update, events);
 }
 
+/// What a speaker poll plays that the speaker can play again later: a station from its own
+/// app, or a Qobuz item (pure).
+pub(crate) fn last_played_from(status: &SpeakerStatus, kind: SpeakerKind) -> Option<LastPlayed> {
+    if status.power != SpeakerPower::On || status.mode != Some(Mode::Play) {
+        return None;
+    }
+    let speaker_kind = kind.as_str().to_string();
+    if let Some(station) = &status.station {
+        let name = if status.station_name.is_empty() {
+            &status.title
+        } else {
+            &status.station_name
+        };
+        if name.is_empty() {
+            return None;
+        }
+        return Some(LastPlayed {
+            speaker_kind,
+            audiopath: station.audiopath.clone(),
+            station: name.clone(),
+            cover_url: status.cover_url.clone(),
+            media: station.media.clone(),
+            ..Default::default()
+        });
+    }
+    let audiopath = crate::qobuz::track_audiopath(&status.track_path)?;
+    if !kind.plays_qobuz() || status.title.is_empty() {
+        return None;
+    }
+    let info = crate::qobuz::ItemInfo {
+        title: status.title.clone(),
+        artist: status.artist.clone(),
+        album: status.album.clone(),
+        cover_url: status.cover_url.clone(),
+    };
+    let media = crate::qobuz::media_for(&audiopath, Some(&info))?;
+    Some(LastPlayed {
+        speaker_kind,
+        audiopath,
+        title: info.title,
+        artist: info.artist,
+        album: info.album,
+        cover_url: info.cover_url,
+        media,
+        ..Default::default()
+    })
+}
+
+/// Keep what the speaker plays as the zone's last played item (written only when it changes).
+fn remember_last_played(playerid: Playerid, status: &SpeakerStatus, kind: SpeakerKind) {
+    let Some(item) = last_played_from(status, kind) else {
+        return;
+    };
+    let config = ZoneConfig::get();
+    let stored = config
+        .players
+        .iter()
+        .find(|p| p.player_id == playerid.0)
+        .and_then(|p| p.last_played.as_ref());
+    if stored == Some(&item) {
+        return;
+    }
+    let result = ZoneConfig::update(|cfg| {
+        cfg.ensure_player_stub(playerid.0).last_played = Some(item);
+        Ok(())
+    });
+    if let Err(e) = result {
+        warn!(player_id = playerid.0, error = %e, "failed to persist last played item");
+    }
+}
+
+/// The zone's last played item, if its speaker (of this kind) can play it again.
+fn stored_last_played(playerid: Playerid, kind: SpeakerKind) -> Option<LastPlayed> {
+    ZoneConfig::get()
+        .players
+        .into_iter()
+        .find(|p| p.player_id == playerid.0)?
+        .last_played
+        .filter(|last| last.speaker_kind == kind.as_str())
+}
+
+/// A sleeping speaker reports an empty player, which the Loxone App shows as "No Music
+/// Selected": show what the zone played last instead. It stays stopped; Play plays it again
+/// (see [`plan_speaker_commands`]).
+pub(crate) fn show_last_played(state: &mut PlayerState, last: &LastPlayed) {
+    state.title = last.title.clone();
+    state.artist = last.artist.clone();
+    state.album = last.album.clone();
+    state.station = last.station.clone();
+    state.cover_url = last.cover_url.clone();
+    state.audiopath = last.audiopath.clone();
+}
+
 /// Speaker commands for one Loxone transport command (pure; see [`run_speaker_transport`]).
 ///
 /// An absolute level goes through `clamp_absolute` (Loxone presets: step grid and max
@@ -252,6 +357,7 @@ pub(crate) fn plan_speaker_commands(
     cmd: &IoCommand,
     kind: Option<SpeakerKind>,
     last: Option<&SpeakerStatus>,
+    last_played: Option<&LastPlayed>,
     fallback_volume: u8,
     max_volume: u8,
     clamp_absolute: impl Fn(u8) -> u8,
@@ -259,10 +365,20 @@ pub(crate) fn plan_speaker_commands(
     match cmd {
         IoCommand::Pause(_) => vec![SpeakerCommand::Pause],
         IoCommand::Play(_, None) => {
-            if last.is_some_and(|s| s.power != SpeakerPower::On) {
-                vec![SpeakerCommand::Power(true), SpeakerCommand::Play]
-            } else {
-                vec![SpeakerCommand::Play]
+            // A sleeping speaker wakes with an empty player that `play` cannot start: play the
+            // zone's last item again instead (the speaker wakes itself for it).
+            let asleep = last.is_some_and(|s| s.power == SpeakerPower::Standby);
+            let replay = last_played
+                .filter(|item| asleep && kind.is_some_and(|k| k.as_str() == item.speaker_kind));
+            match replay {
+                Some(item) if item.is_station() => {
+                    vec![SpeakerCommand::PlayStation(Arc::new(item.media.clone()))]
+                }
+                Some(item) => vec![SpeakerCommand::PlayItem(Arc::new(item.media.clone()))],
+                None if last.is_some_and(|s| s.power != SpeakerPower::On) => {
+                    vec![SpeakerCommand::Power(true), SpeakerCommand::Play]
+                }
+                None => vec![SpeakerCommand::Play],
             }
         }
         IoCommand::Volume(_, step) => {
@@ -326,12 +442,21 @@ pub(crate) fn run_speaker_transport(cmd: &IoCommand, playerid: Playerid, manager
         .unwrap_or(100)
         .clamp(1, 100);
     let kind = manager.kind(playerid.0);
-    let commands = plan_speaker_commands(cmd, kind, last.as_ref(), fallback, max_volume, |level| {
-        mapping
-            .as_ref()
-            .map(|m| zone_volume::clamp_volume_to_preset(level, m))
-            .unwrap_or(level)
-    });
+    let last_played = mapping.as_ref().and_then(|m| m.last_played.as_ref());
+    let commands = plan_speaker_commands(
+        cmd,
+        kind,
+        last.as_ref(),
+        last_played,
+        fallback,
+        max_volume,
+        |level| {
+            mapping
+                .as_ref()
+                .map(|m| zone_volume::clamp_volume_to_preset(level, m))
+                .unwrap_or(level)
+        },
+    );
     if commands.is_empty() {
         debug!(
             player_id = playerid.0,
@@ -395,6 +520,7 @@ mod tests {
             publish_speaker_status(
                 Playerid(2),
                 &playing_status(),
+                None,
                 &mut registry,
                 &[],
                 "504F94FF1BB3",
@@ -415,6 +541,7 @@ mod tests {
             publish_speaker_status(
                 Playerid(2),
                 &playing_status(),
+                None,
                 &mut registry,
                 &[],
                 "504F94FF1BB3",
@@ -439,6 +566,7 @@ mod tests {
             publish_speaker_status(
                 Playerid(2),
                 &playing_status(),
+                None,
                 &mut registry,
                 &[],
                 "504F94FF1BB3",
@@ -545,6 +673,7 @@ mod tests {
             &cmd,
             Some(SpeakerKind::NaimStream800),
             last.as_ref(),
+            None,
             50,
             80,
             |v| v.min(80),
@@ -611,7 +740,7 @@ mod tests {
         // move the volume instead of rounding back to the current level.
         let grid5 = |v: u8| ((f32::from(v) / 5.0).round() * 5.0) as u8;
         let plan5 =
-            |cmd: IoCommand| plan_speaker_commands(&cmd, None, Some(&on(40)), 50, 100, grid5);
+            |cmd: IoCommand| plan_speaker_commands(&cmd, None, Some(&on(40)), None, 50, 100, grid5);
         assert_eq!(
             plan5(IoCommand::Volume(Playerid(1), VolumeStep::Delta(1))),
             vec![SpeakerCommand::SetVolume(41)]
@@ -700,6 +829,7 @@ mod tests {
                 &IoCommand::QueuePlus(Playerid(1)),
                 Some(kind),
                 Some(&on(1)),
+                None,
                 50,
                 80,
                 |v| v,
@@ -733,5 +863,161 @@ mod tests {
         };
         assert!(seek(95, &stopped).is_empty(), "nothing playing");
         assert!(plan(IoCommand::Position(Playerid(1), 95), None).is_empty());
+    }
+
+    fn radio_status() -> SpeakerStatus {
+        SpeakerStatus {
+            mode: Some(Mode::Play),
+            volume: 30,
+            source: "radio".into(),
+            title: "The The - Cognitive Dissident".into(),
+            station_name: "Radio Paradise Main Mix".into(),
+            cover_url: "http://static.example/rp.png".into(),
+            live: true,
+            station: Some(Arc::new(SpeakerStation {
+                audiopath: "speaker:radio:1234abcd".into(),
+                media: serde_json::json!({"path": "airable:x", "title": "Radio Paradise Main Mix"}),
+            })),
+            ..Default::default()
+        }
+    }
+
+    fn standby() -> SpeakerStatus {
+        SpeakerStatus {
+            power: SpeakerPower::Standby,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_playing_station_or_qobuz_item_becomes_the_last_played_item() {
+        let station = last_played_from(&radio_status(), SpeakerKind::KefStream800).unwrap();
+        assert_eq!(station.speaker_kind, "kef_stream800");
+        assert_eq!(station.audiopath, "speaker:radio:1234abcd");
+        assert_eq!(
+            station.station, "Radio Paradise Main Mix",
+            "the station, not the song"
+        );
+        assert!(station.title.is_empty() && station.is_station());
+        assert_eq!(station.media["path"], "airable:x");
+
+        // Without a separate station name, the title is the station.
+        let naim = SpeakerStatus {
+            title: "Radio Paradise - Main Mix".into(),
+            station_name: String::new(),
+            ..radio_status()
+        };
+        assert_eq!(
+            last_played_from(&naim, SpeakerKind::NaimStream800)
+                .unwrap()
+                .station,
+            "Radio Paradise - Main Mix"
+        );
+
+        let track = SpeakerStatus {
+            track_path: "qobuz:/track?id=T1".into(),
+            ..playing_status()
+        };
+        let item = last_played_from(&track, SpeakerKind::NaimStream800).unwrap();
+        assert_eq!(item.audiopath, "qobuz:track:T1");
+        assert_eq!(item.title, "Hey Jude");
+        assert!(!item.is_station());
+        assert_eq!(item.media["path"], "qobuz:/track?id=T1");
+        assert!(
+            last_played_from(&track, SpeakerKind::KefStream800).is_none(),
+            "KEF does not play Qobuz items"
+        );
+
+        // Only what plays: paused, stopped, standby and plain tracks are not kept.
+        let paused = SpeakerStatus {
+            mode: Some(Mode::Pause),
+            ..radio_status()
+        };
+        assert!(last_played_from(&paused, SpeakerKind::KefStream800).is_none());
+        assert!(last_played_from(&standby(), SpeakerKind::KefStream800).is_none());
+        assert!(last_played_from(&playing_status(), SpeakerKind::KefStream800).is_none());
+    }
+
+    #[test]
+    fn play_on_a_sleeping_speaker_plays_its_last_item_again() {
+        let station = last_played_from(&radio_status(), SpeakerKind::NaimStream800).unwrap();
+        let play = IoCommand::Play(Playerid(1), None);
+        let planned = |kind, last: SpeakerStatus, item: &LastPlayed| {
+            plan_speaker_commands(&play, Some(kind), Some(&last), Some(item), 50, 100, |v| v)
+        };
+        assert_eq!(
+            planned(SpeakerKind::NaimStream800, standby(), &station),
+            vec![SpeakerCommand::PlayStation(Arc::new(station.media.clone()))]
+        );
+        let track = SpeakerStatus {
+            track_path: "qobuz:/track?id=T1".into(),
+            ..playing_status()
+        };
+        let item = last_played_from(&track, SpeakerKind::NaimStream800).unwrap();
+        assert_eq!(
+            planned(SpeakerKind::NaimStream800, standby(), &item),
+            vec![SpeakerCommand::PlayItem(Arc::new(item.media.clone()))]
+        );
+        // Saved from another kind of speaker: wake and play as before.
+        assert_eq!(
+            planned(SpeakerKind::KefStream800, standby(), &station),
+            vec![SpeakerCommand::Power(true), SpeakerCommand::Play]
+        );
+        // Awake: play resumes what the speaker has.
+        assert_eq!(
+            planned(SpeakerKind::NaimStream800, on(20), &station),
+            vec![SpeakerCommand::Play]
+        );
+    }
+
+    #[test]
+    fn a_sleeping_speaker_shows_the_station_it_played_last() {
+        with_zone_config(|| {
+            let (events, mut rx) = broadcast::channel(8);
+            let mut registry = ZoneRegistry::new();
+            let kind = Some(SpeakerKind::KefStream800);
+            let publish = |status: &SpeakerStatus, registry: &mut ZoneRegistry| {
+                publish_speaker_status(
+                    Playerid(2),
+                    status,
+                    kind,
+                    registry,
+                    &[],
+                    "504F94000002",
+                    "http://10.0.0.2:7091",
+                    &events,
+                )
+            };
+            publish(&radio_status(), &mut registry);
+            let stored = ZoneConfig::get().players[0].last_played.clone().unwrap();
+            assert_eq!(stored.station, "Radio Paradise Main Mix");
+            rx.try_recv().expect("playing");
+
+            publish(&standby(), &mut registry);
+            let IoEvent::State(state) = rx.try_recv().expect("standby") else {
+                panic!("expected state event");
+            };
+            assert_eq!(state.power, "off");
+            assert_eq!(state.mode, Mode::Stop);
+            assert_eq!(state.station, "Radio Paradise Main Mix");
+            assert_eq!(state.audiopath, "speaker:radio:1234abcd");
+            assert!(state.cover_url.contains("/cors-proxy?url="));
+
+            // A zone bound to another kind of speaker since then shows nothing.
+            publish_speaker_status(
+                Playerid(2),
+                &standby(),
+                Some(SpeakerKind::NaimStream800),
+                &mut registry,
+                &[],
+                "504F94000002",
+                "http://10.0.0.2:7091",
+                &events,
+            );
+            let IoEvent::State(state) = rx.try_recv().expect("other kind") else {
+                panic!("expected state event");
+            };
+            assert!(state.station.is_empty() && state.title.is_empty());
+        });
     }
 }

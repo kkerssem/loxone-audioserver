@@ -34,6 +34,36 @@ pub struct RoomFavItem {
     pub speaker_media: Option<serde_json::Value>,
 }
 
+/// What the zone's speaker played last that it can play again: a station from its own app,
+/// or a Qobuz item. Shown while the speaker sleeps (it reports an empty player), and played
+/// again by Play.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct LastPlayed {
+    /// Speaker API it was played with (`naim_stream800`, `kef_stream800`).
+    pub speaker_kind: String,
+    pub audiopath: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub artist: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub album: String,
+    /// Station name; empty for a Qobuz item.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub station: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub cover_url: String,
+    /// The speaker's description to play it with (`mediaRoles`).
+    pub media: serde_json::Value,
+}
+
+impl LastPlayed {
+    /// Live radio (played as a station), not a service item.
+    pub fn is_station(&self) -> bool {
+        !self.station.is_empty()
+    }
+}
+
 /// One Loxone player zone and its playback backends (speaker control, Google Cast radio).
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct PlayerMapping {
@@ -82,6 +112,8 @@ pub struct PlayerMapping {
     pub loxone_max_volume: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loxone_fading: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_played: Option<LastPlayed>,
 }
 
 impl PlayerMapping {
