@@ -15,6 +15,8 @@ pub enum Command {
     GetQueueLegacy,
     GetPlayLists,
     GetRadios,
+    /// `audio/cfg/tunein/enable` (true) or `…/disable` (false).
+    TuneIn(bool),
     GetRoomFavs,
     RoomFavsCfg,
     RoomFavPlay,
@@ -189,6 +191,16 @@ fn build_remote_router() -> matchit::Router<Command> {
         Command::GetMediaFolder,
     );
     insert_route(&mut router, "audio/cfg/getradios", Command::GetRadios);
+    insert_route(
+        &mut router,
+        "audio/cfg/tunein/enable",
+        Command::TuneIn(true),
+    );
+    insert_route(
+        &mut router,
+        "audio/cfg/tunein/disable",
+        Command::TuneIn(false),
+    );
     insert_route(
         &mut router,
         "audio/cfg/radios/add/{name}/{*rest}",
@@ -655,6 +667,8 @@ mod tests {
             ),
             ("audio/cfg/getmediafolder/0/0/50", Command::GetMediaFolder),
             ("audio/cfg/getradios", Command::GetRadios),
+            ("audio/cfg/tunein/enable", Command::TuneIn(true)),
+            ("audio/cfg/tunein/disable", Command::TuneIn(false)),
             (
                 "audio/cfg/getplaylists2/lms/nouser/0/0/50",
                 Command::GetPlayLists,

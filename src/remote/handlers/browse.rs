@@ -93,6 +93,22 @@ pub(crate) fn build_globalsearch_tunein_broadcast(
     )
 }
 
+/// `globalsearch/describe`: provider id → searchable kinds, leaving out what is switched off.
+/// Custom streams stay under `tunein` when TuneIn is off.
+pub(in crate::remote) fn search_providers(qobuz: bool, tunein: bool) -> serde_json::Value {
+    let mut providers = serde_json::Map::new();
+    if qobuz {
+        providers.insert("spotify@qobuz".into(), json!(crate::qobuz::SEARCH_KINDS));
+    }
+    let radio: &[&str] = if tunein {
+        &["station", "custom"]
+    } else {
+        &["custom"]
+    };
+    providers.insert("tunein".into(), json!(radio));
+    serde_json::Value::Object(providers)
+}
+
 impl Api {
     pub(in crate::remote) async fn get_queue_paged(
         &self,
@@ -178,10 +194,10 @@ impl Api {
          */
         build_wire_result_response(
             "globalsearch_result",
-            json!({
-                "spotify@qobuz": crate::qobuz::SEARCH_KINDS,
-                "tunein": ["station", "custom"],
-            }),
+            search_providers(
+                crate::config::ZoneConfig::qobuz_enabled(),
+                crate::config::ZoneConfig::tunein_enabled(),
+            ),
             Some(command),
             &[],
         )
@@ -639,5 +655,24 @@ impl Api {
         };
         let _ = self.events.send(IoEvent::CustomUrlChanged);
         build_wire_result_response("radios_result", payload, Some(command), &[])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_providers;
+
+    #[test]
+    fn search_leaves_out_what_is_switched_off() {
+        let all = search_providers(true, true);
+        assert!(all.get("spotify@qobuz").is_some());
+        assert_eq!(all["tunein"], serde_json::json!(["station", "custom"]));
+        let off = search_providers(false, false);
+        assert!(off.get("spotify@qobuz").is_none());
+        assert_eq!(
+            off["tunein"],
+            serde_json::json!(["custom"]),
+            "custom streams stay"
+        );
     }
 }

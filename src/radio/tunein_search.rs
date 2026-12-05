@@ -78,6 +78,9 @@ pub async fn search_category_tunein(
     let collect_cap = max_items.min(DRILL_DOWN_MAX);
 
     match kind {
+        "station" | "stations" if !crate::config::ZoneConfig::tunein_enabled() => {
+            empty_radio_browse(kind, start)
+        }
         "station" | "stations" => match search_stations(&query).await {
             Ok(results) => {
                 let items: Vec<BrowseResultItem> = results
@@ -195,7 +198,17 @@ async fn global_search_tunein_inner(
     query: &str,
     limits: &TuneinSearchLimits,
 ) -> Result<GlobalSearchResultBody> {
-    let results = search_stations(query).await?;
+    // TuneIn switched off: custom streams are still searched.
+    let tunein = crate::config::ZoneConfig::tunein_enabled();
+    let limits = &TuneinSearchLimits {
+        station: if tunein { limits.station } else { 0 },
+        custom: limits.custom,
+    };
+    let results = if limits.station > 0 {
+        search_stations(query).await?
+    } else {
+        Vec::new()
+    };
 
     let mut station_items: Vec<BrowseResultItem> = Vec::new();
     for (i, r) in results.iter().enumerate() {
@@ -320,5 +333,27 @@ mod tests {
         assert_eq!(page.total_items, 10);
         assert_eq!(page.items.len(), 3);
         assert_eq!(page.items[0].slot, 2);
+    }
+
+    #[tokio::test]
+    async fn no_station_search_while_tunein_is_off() {
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        crate::config::ZoneConfig::update(|cfg| {
+            cfg.tunein_disabled = true;
+            Ok(())
+        })
+        .unwrap();
+        // No TuneIn request is made: this answers without a network.
+        let body = global_search_tunein(
+            "radio",
+            &TuneinSearchLimits {
+                station: 5,
+                custom: 0,
+            },
+        )
+        .await;
+        assert!(body.result.and_then(|r| r.station).is_none());
+        let page = search_category_tunein("station", "radio", 0, 10).await;
+        assert!(page.items.is_empty());
     }
 }

@@ -160,6 +160,8 @@ Unofficial OPML documentation for the same endpoints we call (`https://opml.radi
 - **Search:** [Search endpoint](https://tunein-api.corehacked.com/endpoints-and-streaming/endpoints/search-endpoint.md) (`Search.ashx`)
 - **Stream resolve:** [Tune endpoint](https://tunein-api.corehacked.com/endpoints-and-streaming/endpoints/tune-endpoint.md) (`Tune.ashx`; we use `&render=json` for direct stream URLs instead of M3U)
 
+**Account presets** (`Browse.ashx?c=presets&username=<user>`) answer HTTP 403 without a `partnerId` (2026-12-05). With one they list the account's favourite stations and shows. TuneIn gives partner ids to its registered partners only; the audioserver has none and does not borrow another vendor's, so TuneIn presets are not offered.
+
 We append `&render=json` to all requests; the docs often show XML but the JSON shape matches our `TuneInRow` / `StreamLink` types in `tunein_api.rs`.
 
 TuneIn pivot subfolders (e.g. **Most Popular** under **All Stations**) use outline URLs with extra query params (`filter`, `pivot`). Browse resolution replays the full `Browse.ashx` query from the row URL, not just the `id=` value.

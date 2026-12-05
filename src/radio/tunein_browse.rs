@@ -229,6 +229,9 @@ pub async fn browse_service_folder(
     match svc.as_str() {
         "custom" => browse_custom(folder_id, start, max_items).await,
         "local" | "music" | "world" | "tunein" => {
+            if !crate::config::ZoneConfig::tunein_enabled() {
+                return Ok(empty_browse(folder_id, service, start, service));
+            }
             browse_tunein(&svc, folder_id, start, max_items).await
         }
         _ => Ok(empty_browse(folder_id, service, start, service)),
@@ -564,5 +567,21 @@ mod tests {
         let item = category_folder_item(&cat, 0);
         assert_eq!(item.id, "r0");
         assert_eq!(item.r#type, FILE_TYPE_FOLDER);
+    }
+
+    #[tokio::test]
+    async fn tunein_folders_are_empty_while_tunein_is_off() {
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        crate::config::ZoneConfig::update(|cfg| {
+            cfg.tunein_disabled = true;
+            Ok(())
+        })
+        .unwrap();
+        for service in ["local", "music", "world", "tunein"] {
+            let page = browse_service_folder(service, "start", 0, 50)
+                .await
+                .unwrap();
+            assert!(page.items.is_empty(), "{service}");
+        }
     }
 }

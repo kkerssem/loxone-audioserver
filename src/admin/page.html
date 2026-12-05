@@ -49,8 +49,13 @@ th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 label.small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 select, input { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--input); color: var(--text); font: inherit; }
-.qobuz { display: flex; gap: 8px; max-width: 520px; }
-.qobuz select { flex: 1; }
+.services { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
+.service { border: 1px solid var(--line); border-radius: 6px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+.service p { margin: 0; font-size: 14px; }
+.switch { display: flex; align-items: center; gap: 8px; font-size: 16px; cursor: pointer; }
+.switch input { width: auto; margin: 0; }
+.notes { padding-left: 20px; font-size: 14px; }
+.notes li { margin: 4px 0; }
 .manual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--card);
   color: var(--text); font: inherit; cursor: pointer; }
@@ -85,7 +90,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
   <dl><dt>Serial number</dt><dd id="h-serial">…</dd><dt>Version</dt><dd id="h-version">…</dd></dl>
 </div></header>
 <nav id="tabs">
-  <a href="#general">General</a><a href="#zones">Zones</a><a href="#network">Network</a><a href="#actions">Actions</a>
+  <a href="#general">General</a><a href="#zones">Zones</a><a href="#music">Music</a><a href="#network">Network</a><a href="#actions">Actions</a>
 </nav>
 <main class="wrap">
   <div id="load-error" class="card hidden"><p class="msg err" id="load-error-text"></p></div>
@@ -101,13 +106,33 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
     <h2>Zones</h2>
     <p class="muted">Pick the speaker that plays each Loxone zone, and the Cast device for radio. Changes apply right away.</p>
     <div id="zone-list"></div>
-    <h3>Qobuz browsing</h3>
-    <p class="muted">The speaker the Qobuz menus and search in the Loxone App come from. Each zone still plays Qobuz on its own speaker.</p>
-    <div class="qobuz">
-      <select id="qobuz-speaker"></select>
-      <button id="qobuz-save" class="primary" disabled>Save</button>
+  </section>
+
+  <section id="music" class="card hidden">
+    <h2>Music</h2>
+    <p class="muted">The music services the Loxone App offers. Switching one off hides its menus and search; room favorites saved from it keep playing.</p>
+    <div class="services">
+      <div class="service">
+        <label class="switch"><input type="checkbox" id="qobuz-on" aria-label="Qobuz"><b>Qobuz</b></label>
+        <p>Browsed and played through your Naim and KEF speakers' own Qobuz login. Each zone plays Qobuz on its own speaker.</p>
+        <label class="small" for="qobuz-speaker">Browse through</label>
+        <select id="qobuz-speaker"></select>
+        <div class="row"><button id="qobuz-save" class="primary" disabled>Save</button></div>
+        <div class="msg" id="qobuz-msg"></div>
+      </div>
+      <div class="service">
+        <label class="switch"><input type="checkbox" id="tunein-on" aria-label="TuneIn"><b>TuneIn</b></label>
+        <p>Radio stations from TuneIn in the Loxone App's Radio menu and search. Custom streams stay available when it's off. The App shows the change the next time it connects.</p>
+        <p class="muted">TuneIn account presets aren't supported: TuneIn only hands them to its registered partners.</p>
+        <div class="row"><button id="tunein-save" class="primary" disabled>Save</button></div>
+        <div class="msg" id="tunein-msg"></div>
+      </div>
     </div>
-    <div class="msg" id="qobuz-msg"></div>
+    <h3>Not supported</h3>
+    <ul class="muted notes">
+      <li><b>Spotify</b>: only from the Spotify app (Spotify Connect). The speakers offer no Spotify catalogue to browse.</li>
+      <li><b>TIDAL, Deezer, Amazon Music, HIGHRESAUDIO</b>: offered by KEF W2 speakers through airable, but not by the audioserver.</li>
+    </ul>
   </section>
 
   <section id="network" class="card hidden">
@@ -169,7 +194,7 @@ const send = (path, method, body) =>
 function showTab() {
   const tab = (location.hash || "#general").slice(1);
   for (const a of $("tabs").children) a.classList.toggle("on", a.getAttribute("href") === "#" + tab);
-  for (const s of ["general", "zones", "network", "actions"]) $(s).classList.toggle("hidden", s !== tab);
+  for (const s of ["general", "zones", "music", "network", "actions"]) $(s).classList.toggle("hidden", s !== tab);
   if (tab === "network") loadNetwork();
 }
 addEventListener("hashchange", showTab);
@@ -200,7 +225,7 @@ function render(s) {
     ? el("ul", { className: "problems" }, ...problems.map(p => el("li", { textContent: p })))
     : el("span", { className: "allgood", textContent: "None: every zone has what it needs." }));
   if (dirty.size === 0) renderZones();
-  if (!qobuzDirty) renderQobuz();
+  renderMusic();
   renderDevices();
 }
 setInterval(() => {
@@ -223,35 +248,55 @@ function speakers(withManual = false) {
 const kindLabel = k => (KINDS.find(x => x[0] === k) || [k, k])[1];
 
 // The speakers that can browse Qobuz: those zones use that are a Naim or a KEF W2.
-let qobuzDirty = false;
-function renderQobuz() {
-  const sel = $("qobuz-speaker"), d = status.diagnosis, now = d.qobuz_browsing;
+let qobuzDirty = false, tuneinDirty = false;
+function renderMusic() {
+  const m = status.music;
+  if (!qobuzDirty) renderQobuz(m);
+  if (!tuneinDirty) {
+    $("tunein-on").checked = m.tunein_enabled;
+    $("tunein-save").disabled = true;
+    note("tunein-msg", m.tunein_enabled ? "" : "Off: the Radio menu shows custom streams only.");
+  }
+}
+function renderQobuz(m) {
+  const sel = $("qobuz-speaker"), now = status.diagnosis.qobuz_browsing;
   const can = speakers(true).filter(s => s.kind === "naim_stream800" || s.kind === "kef_stream800");
   const auto = "Automatic" + (now && now.how !== "chosen" ? " (now " + now.speaker + ")" : "");
   sel.replaceChildren(el("option", { value: "", textContent: auto }),
     ...can.map(s => el("option", { value: s.id, textContent: (s.name || s.host) + " · " + kindLabel(s.kind) + " (zone " + s.zone + ")" })));
-  const chosen = status.qobuz_browse_speaker || "";
+  const chosen = m.qobuz_browse_speaker || "";
   if (chosen && !can.some(s => s.id === chosen))
     sel.append(el("option", { value: chosen, textContent: chosen + " (not used by a zone)" }));
   sel.value = chosen;
-  const m = $("qobuz-msg");
-  if (!can.length) { m.className = "msg"; m.textContent = "No zone has a Naim or KEF speaker that can browse Qobuz."; }
-  else if (now && now.how.startsWith("automatic (")) { m.className = "msg err"; m.textContent = "The chosen speaker does not answer: browsing through " + now.speaker + "."; }
-  else if (now) { m.className = "msg"; m.textContent = "Browsing through " + now.speaker + "."; }
-  else { m.className = "msg"; m.textContent = ""; }
+  $("qobuz-on").checked = m.qobuz_enabled;
+  sel.disabled = !m.qobuz_enabled;
+  if (!m.qobuz_enabled) note("qobuz-msg", "Off: the Loxone App shows no Qobuz.");
+  else if (!can.length) note("qobuz-msg", "No zone has a Naim or KEF speaker that can browse Qobuz.");
+  else if (now && now.how.startsWith("automatic (")) note("qobuz-msg", "The chosen speaker does not answer: browsing through " + now.speaker + ".", "err");
+  else if (now) note("qobuz-msg", "Browsing through " + now.speaker + ".");
+  else note("qobuz-msg", "");
   $("qobuz-save").disabled = true;
 }
+$("qobuz-on").addEventListener("input", () => {
+  qobuzDirty = true; $("qobuz-save").disabled = false; $("qobuz-speaker").disabled = !$("qobuz-on").checked;
+});
 $("qobuz-speaker").addEventListener("input", () => { qobuzDirty = true; $("qobuz-save").disabled = false; });
-$("qobuz-save").onclick = async () => {
-  $("qobuz-save").disabled = true;
+$("tunein-on").addEventListener("input", () => { tuneinDirty = true; $("tunein-save").disabled = false; });
+async function saveMusic(button, msg, body, done) {
+  $(button).disabled = true;
   try {
-    const s = await send("qobuz-browse-speaker", "PUT", { speaker_id: $("qobuz-speaker").value });
-    qobuzDirty = false; render(s);
-    const m = $("qobuz-msg");
+    const s = await send("music", "PUT", body);
+    done(); render(s);
+    const m = $(msg);
     if (!m.className.includes("err")) m.className = "msg ok";
-    m.textContent = "Saved. " + m.textContent;
-  } catch (e) { $("qobuz-save").disabled = false; const m = $("qobuz-msg"); m.className = "msg err"; m.textContent = e.message; }
-};
+    m.textContent = ("Saved. " + m.textContent).trim();
+  } catch (e) { $(button).disabled = false; note(msg, e.message, "err"); }
+}
+$("qobuz-save").onclick = () => saveMusic("qobuz-save", "qobuz-msg",
+  { qobuz_enabled: $("qobuz-on").checked, qobuz_browse_speaker: $("qobuz-speaker").value },
+  () => { qobuzDirty = false; });
+$("tunein-save").onclick = () => saveMusic("tunein-save", "tunein-msg",
+  { tunein_enabled: $("tunein-on").checked }, () => { tuneinDirty = false; });
 
 function renderZones() {
   const d = status.diagnosis, list = $("zone-list");

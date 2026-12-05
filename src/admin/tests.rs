@@ -194,18 +194,18 @@ async fn a_zone_change_goes_to_the_coordinator() {
 }
 
 #[tokio::test]
-async fn the_qobuz_browse_speaker_goes_to_the_coordinator() {
+async fn music_settings_go_to_the_coordinator() {
     let (seen_tx, seen_rx) = oneshot::channel();
     let base = with_fake_coordinator(Settings::default(), move |command| {
-        if let IoCommand::SetQobuzBrowseSpeaker { speaker_id, reply } = command {
-            let _ = seen_tx.send(speaker_id);
+        if let IoCommand::SetMusicSettings { settings, reply } = command {
+            let _ = seen_tx.send(settings);
             let _ = reply.send(Err("speaker lsx is not used by a zone".into()));
         }
     })
     .await;
     let response = reqwest::Client::new()
-        .put(format!("{base}/api/qobuz-browse-speaker"))
-        .json(&json!({"speaker_id": "lsx"}))
+        .put(format!("{base}/api/music"))
+        .json(&json!({"qobuz_enabled": false, "qobuz_browse_speaker": "lsx"}))
         .send()
         .await
         .unwrap();
@@ -215,7 +215,13 @@ async fn the_qobuz_browse_speaker_goes_to_the_coordinator() {
         .await
         .unwrap()
         .contains("not used by a zone"));
-    assert_eq!(seen_rx.await.unwrap().as_deref(), Some("lsx"));
+    let settings = seen_rx.await.unwrap();
+    assert_eq!(settings.qobuz_enabled, Some(false));
+    assert_eq!(
+        settings.tunein_enabled, None,
+        "absent fields stay as they are"
+    );
+    assert_eq!(settings.qobuz_browse_speaker.as_deref(), Some("lsx"));
 }
 
 #[tokio::test]

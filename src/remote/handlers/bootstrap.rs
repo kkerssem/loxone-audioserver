@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 use crate::wire_response::build_wire_result_response;
 
 use super::super::{Api, BrowseOpts, BrowseResult, IoCommand};
-use tracing::debug;
+use tracing::{debug, warn};
 
 pub(in crate::remote) fn format_mac_address(serial: &str) -> String {
     let hex: String = serial.chars().filter(|c| c.is_ascii_hexdigit()).collect();
@@ -19,6 +19,28 @@ pub(in crate::remote) fn format_mac_address(serial: &str) -> String {
             .join(":");
     }
     upper
+}
+
+/// `getradios` entries: TuneIn (when not switched off) and the custom streams.
+pub(in crate::remote) fn radios_list(tunein: bool) -> serde_json::Value {
+    let icon_tunein = "https://extended-app-content.s3.eu-central-1.amazonaws.com/audioZone/services/Icon-TuneIn.svg";
+    let mut radios = Vec::new();
+    if tunein {
+        radios.push(json!({
+            "cmd": "local",
+            "name": "TuneIn Presets",
+            "icon": icon_tunein,
+            "root": "start",
+        }));
+    }
+    radios.push(json!({
+        "cmd": "custom",
+        "name": "Custom Streams",
+        "icon": icon_tunein,
+        "root": "start",
+        "editable": true,
+    }));
+    serde_json::Value::Array(radios)
 }
 
 impl Api {
@@ -107,27 +129,36 @@ impl Api {
         //     Err(_error) => RadioList { items: vec![] },
         // };
 
-        let icon_tunein = "https://extended-app-content.s3.eu-central-1.amazonaws.com/audioZone/services/Icon-TuneIn.svg";
         build_wire_result_response(
             "getradios_result",
-            json!([
-                {
-                    "cmd": "local",
-                    "name": "TuneIn Presets",
-                    "icon": icon_tunein,
-                    "root": "start",
-                },
-                {
-                    "cmd": "custom",
-                    "name": "Custom Streams",
-                    "icon": icon_tunein,
-                    "root": "start",
-                    "editable": true,
-                }
-            ]),
+            radios_list(crate::config::ZoneConfig::tunein_enabled()),
             Some(command),
             &[],
         )
+    }
+
+    /// `audio/cfg/tunein/enable|disable`: switch TuneIn on or off, as on the admin page's
+    /// Music tab. Answers `{enable_result|disable_result: []}` as before.
+    pub(in crate::remote) async fn set_tunein(
+        &self,
+        command: &str,
+        on: bool,
+    ) -> anyhow::Result<String> {
+        let (reply, rx) = oneshot::channel();
+        self.sender
+            .send(IoCommand::SetMusicSettings {
+                settings: crate::coordinator::MusicSettings {
+                    tunein_enabled: Some(on),
+                    ..Default::default()
+                },
+                reply,
+            })
+            .await?;
+        if let Err(e) = rx.await.context("music settings reply dropped")? {
+            warn!(error = %e, "tunein switch not saved");
+        }
+        let name = if on { "enable" } else { "disable" };
+        build_wire_result_response(&format!("{name}_result"), json!([]), Some(command), &[])
     }
 
     pub(in crate::remote) fn get_room_favs(
@@ -263,5 +294,19 @@ mod tests {
     fn format_mac_address_colon_separated() {
         assert_eq!(format_mac_address("504F94FF1BB3"), "50:4F:94:FF:1B:B3");
         assert_eq!(format_mac_address("abc"), "ABC");
+    }
+
+    #[test]
+    fn the_radio_menu_drops_tunein_when_it_is_off() {
+        let cmds = |radios: serde_json::Value| -> Vec<String> {
+            radios
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r["cmd"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert_eq!(cmds(super::radios_list(true)), ["local", "custom"]);
+        assert_eq!(cmds(super::radios_list(false)), ["custom"]);
     }
 }

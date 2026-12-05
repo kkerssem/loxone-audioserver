@@ -17,7 +17,10 @@ mod handlers;
 mod router;
 mod ws;
 
-pub use ws::{format_customurl_changed_event, format_roomfav_changed_event, start};
+pub use ws::{
+    format_customurl_changed_event, format_roomfav_changed_event, format_services_changed_events,
+    start,
+};
 
 pub use router::getqueue_router;
 use router::{remote_command_router, Command, GetQueueRoute};
@@ -221,6 +224,11 @@ pub enum IoEvent {
         playerid: usize,
         count: usize,
     },
+    /// The Qobuz service was switched on (`added`) or off: the App reloads its service list
+    /// (`reloadmusicapp_event` + `service_changed_event`).
+    ServicesChanged {
+        added: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -269,8 +277,10 @@ pub enum IoCommand {
         reply: oneshot::Sender<Result<crate::coordinator::DiagnosisReport, String>>,
     },
     /// Admin page: the speaker Qobuz is browsed through (`None`: automatic).
-    SetQobuzBrowseSpeaker {
-        speaker_id: Option<String>,
+    /// Admin page (or `audio/cfg/tunein/enable|disable`): music service settings; fields left
+    /// `None` stay as they are.
+    SetMusicSettings {
+        settings: crate::coordinator::MusicSettings,
         reply: oneshot::Sender<Result<crate::coordinator::DiagnosisReport, String>>,
     },
     /// Admin page: speakers found by a browse it started; answered once they are taken in.
@@ -512,6 +522,7 @@ impl Api {
             Command::GetQueue => self.get_queue_paged(command, &matched.params).await,
             Command::GetQueueLegacy => self.get_queue_legacy(command, &matched.params).await,
             Command::GetRadios => self.get_radios(command).await,
+            Command::TuneIn(on) => self.set_tunein(command, *on).await,
             Command::RadioAdd => self.radio_add(command, &matched.params).await,
             Command::RadioDel => self.radio_del(command, &matched.params).await,
             Command::RadioModify => self.radio_modify(command, &matched.params).await,

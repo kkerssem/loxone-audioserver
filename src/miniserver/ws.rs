@@ -276,6 +276,13 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                 return;
                             }
                         },
+                        IoEvent::ServicesChanged { added } => {
+                            for event in crate::remote::format_services_changed_events(added) {
+                                if socket.send(Message::from(event)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        },
                         _ => {}
                     },
                     Err(RecvError::Lagged(skipped)) => {

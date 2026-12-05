@@ -581,6 +581,13 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                 return;
                             }
                         }
+                        IoEvent::ServicesChanged { added } => {
+                            for event in format_services_changed_events(added) {
+                                if socket.send(Message::from(event)).await.is_err() {
+                                    return;
+                                }
+                            }
+                        }
                         IoEvent::RoomFavChanged { playerid, count } => {
                             let broadcast = format_roomfav_changed_event(playerid, count);
                             if socket.send(Message::from(broadcast)).await.is_err() {
@@ -619,6 +626,24 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
 /// Loxone `customurl_changed_event` — custom radio browse reload (must be `[]`, not `{}`).
 pub fn format_customurl_changed_event() -> String {
     r#"{"customurl_changed_event":[]}"#.to_string()
+}
+
+/// What makes the Loxone App reload its music services after Qobuz is switched on or off:
+/// `reloadmusicapp_event` with cause `spotify` (the App then raises `ServiceChanged`; any other
+/// cause asks the user to reload the App), then `service_changed_event`. As the earlier Qobuz
+/// Connect build sent on account add / delete.
+pub fn format_services_changed_events(added: bool) -> [String; 2] {
+    let action = if added { "useradd" } else { "userdel" };
+    [
+        serde_json::json!({
+            "reloadmusicapp_event": [{
+                "action": action, "cause": "spotify", "reload": 1,
+                "user": crate::qobuz::SERVICE_USER,
+            }]
+        })
+        .to_string(),
+        r#"{"service_changed_event":[{"action":"serviceschanged"}]}"#.to_string(),
+    ]
 }
 
 /// Loxone `roomfavchanged_event` — room favorites list changed for a zone.
@@ -722,5 +747,24 @@ mod tests {
             proxy_fetch_url("https://static.qobuz.com/c.jpg?w=600", "The Lioness"),
             "https://static.qobuz.com/c.jpg?w=600&_=The%20Lioness"
         );
+    }
+
+    #[test]
+    fn switching_qobuz_tells_the_app_to_reload_its_services() {
+        use super::format_services_changed_events;
+        let [reload, changed] = format_services_changed_events(false);
+        let reload: serde_json::Value = serde_json::from_str(&reload).unwrap();
+        assert_eq!(
+            reload,
+            serde_json::json!({"reloadmusicapp_event": [{
+                "action": "userdel", "cause": "spotify", "reload": 1, "user": "qobuz"
+            }]})
+        );
+        assert_eq!(
+            changed,
+            r#"{"service_changed_event":[{"action":"serviceschanged"}]}"#
+        );
+        let [reload, _] = format_services_changed_events(true);
+        assert!(reload.contains(r#""action":"useradd""#), "{reload}");
     }
 }

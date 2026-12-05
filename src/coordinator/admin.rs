@@ -82,32 +82,59 @@ pub(crate) async fn set_zone_binding(
     Ok(())
 }
 
-/// Choose the speaker Qobuz is browsed through (`None`: automatic) and save it. Only a speaker
-/// that a zone uses and that can browse Qobuz can be chosen.
-pub(crate) fn set_qobuz_browse_speaker(
+/// Music service settings from the admin page's Music tab, or TuneIn alone from
+/// `audio/cfg/tunein/enable|disable`. `None` leaves a setting as it is.
+#[derive(Debug, Default, Clone, PartialEq, serde::Deserialize)]
+pub(crate) struct MusicSettings {
+    #[serde(default)]
+    pub qobuz_enabled: Option<bool>,
+    #[serde(default)]
+    pub tunein_enabled: Option<bool>,
+    /// Speaker Qobuz is browsed through; empty: automatic.
+    #[serde(default)]
+    pub qobuz_browse_speaker: Option<String>,
+}
+
+/// Validate and save the music settings. Only a speaker that a zone uses and that can browse
+/// Qobuz can be the browse speaker. Returns whether Qobuz was switched on (`Some(true)`) or
+/// off (`Some(false)`), so the App can be told to reload its service list.
+pub(crate) fn set_music_settings(
     speakers: &SpeakerManager,
-    speaker_id: Option<String>,
-) -> Result<(), String> {
-    let speaker_id = speaker_id
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty());
-    if let Some(id) = &speaker_id {
+    settings: MusicSettings,
+) -> Result<Option<bool>, String> {
+    let speaker_id = settings.qobuz_browse_speaker.as_ref().map(|id| {
+        let id = id.trim();
+        (!id.is_empty()).then(|| id.to_string())
+    });
+    if let Some(Some(id)) = &speaker_id {
         match speakers.kind_of_speaker(id) {
             Some(kind) if kind.browses_qobuz() => {}
             Some(kind) => return Err(format!("a {} speaker cannot browse Qobuz", kind.as_str())),
             None => return Err(format!("speaker {id} is not used by a zone")),
         }
     }
+    let before = ZoneConfig::get();
     ZoneConfig::update(|cfg| {
-        cfg.qobuz_browse_speaker = speaker_id.clone();
+        if let Some(on) = settings.qobuz_enabled {
+            cfg.qobuz_disabled = !on;
+        }
+        if let Some(on) = settings.tunein_enabled {
+            cfg.tunein_disabled = !on;
+        }
+        if let Some(id) = &speaker_id {
+            cfg.qobuz_browse_speaker = id.clone();
+        }
         Ok(())
     })
     .map_err(|e| e.to_string())?;
+    let after = ZoneConfig::get();
     info!(
-        speaker_id = speaker_id.as_deref().unwrap_or("automatic"),
-        "qobuz browse speaker changed"
+        qobuz = !after.qobuz_disabled,
+        tunein = !after.tunein_disabled,
+        qobuz_browse_speaker = after.qobuz_browse_speaker.as_deref().unwrap_or("automatic"),
+        "music settings changed"
     );
-    Ok(())
+    Ok((before.qobuz_disabled != after.qobuz_disabled).then_some(!after.qobuz_disabled))
 }
 
 #[cfg(test)]
@@ -148,22 +175,62 @@ mod tests {
             target(6, "lsx", SpeakerKind::KefLegacy),
         ]);
 
-        set_qobuz_browse_speaker(&speakers, Some(" kef ".into())).unwrap();
+        let speaker = |id: &str| MusicSettings {
+            qobuz_browse_speaker: Some(id.into()),
+            ..Default::default()
+        };
+        assert_eq!(set_music_settings(&speakers, speaker(" kef ")), Ok(None));
         assert_eq!(
             ZoneConfig::get().qobuz_browse_speaker.as_deref(),
             Some("kef")
         );
-        let err = set_qobuz_browse_speaker(&speakers, Some("lsx".into())).unwrap_err();
+        let err = set_music_settings(&speakers, speaker("lsx")).unwrap_err();
         assert!(err.contains("kef_legacy"), "{err}");
-        let err = set_qobuz_browse_speaker(&speakers, Some("other".into())).unwrap_err();
+        let err = set_music_settings(&speakers, speaker("other")).unwrap_err();
         assert!(err.contains("not used by a zone"), "{err}");
         assert_eq!(
             ZoneConfig::get().qobuz_browse_speaker.as_deref(),
             Some("kef"),
             "a refused choice changes nothing"
         );
-        set_qobuz_browse_speaker(&speakers, Some(String::new())).unwrap();
+        set_music_settings(&speakers, speaker("")).unwrap();
         assert_eq!(ZoneConfig::get().qobuz_browse_speaker, None);
+    }
+
+    #[tokio::test]
+    async fn switching_services_saves_and_reports_a_qobuz_flip() {
+        use crate::speaker::fake::{self, FakeSpeaker};
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        let fake_speaker = FakeSpeaker::with_status(Default::default());
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let speakers = SpeakerManager::with_connector(
+            tx,
+            fake::connector(&fake_speaker),
+            crate::speaker::manager::PollTiming::default(),
+        );
+        assert!(ZoneConfig::qobuz_enabled() && ZoneConfig::tunein_enabled());
+
+        let off = MusicSettings {
+            qobuz_enabled: Some(false),
+            tunein_enabled: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(set_music_settings(&speakers, off.clone()), Ok(Some(false)));
+        assert!(!ZoneConfig::qobuz_enabled() && !ZoneConfig::tunein_enabled());
+        // Unchanged Qobuz: nothing to tell the App.
+        assert_eq!(set_music_settings(&speakers, off), Ok(None));
+        // TuneIn alone (the App's tunein/enable) leaves Qobuz as it is.
+        let tunein = MusicSettings {
+            tunein_enabled: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(set_music_settings(&speakers, tunein), Ok(None));
+        assert!(!ZoneConfig::qobuz_enabled() && ZoneConfig::tunein_enabled());
+        let on = MusicSettings {
+            qobuz_enabled: Some(true),
+            ..Default::default()
+        };
+        assert_eq!(set_music_settings(&speakers, on), Ok(Some(true)));
     }
 
     #[test]

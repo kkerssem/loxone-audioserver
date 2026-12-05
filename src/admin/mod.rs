@@ -131,7 +131,7 @@ fn router_with<S>(
         .route("/api/status", get(status))
         .route("/api/zones/{player_id}", put(set_zone))
         .route("/api/rescan", post(rescan))
-        .route("/api/qobuz-browse-speaker", put(set_qobuz_browse_speaker))
+        .route("/api/music", put(set_music))
         .route("/api/network", get(network))
         .route("/api/update", get(update_check))
         .route("/api/logs", get(logs_text))
@@ -255,7 +255,11 @@ fn status_json(state: &AdminState, diagnosis: Value) -> Value {
             "last_config": last_config.map(unix_secs),
         },
         "bindings": bindings,
-        "qobuz_browse_speaker": file.audioserver.qobuz_browse_speaker,
+        "music": {
+            "qobuz_enabled": !file.audioserver.qobuz_disabled,
+            "tunein_enabled": !file.audioserver.tunein_disabled,
+            "qobuz_browse_speaker": file.audioserver.qobuz_browse_speaker,
+        },
         "diagnosis": diagnosis,
     })
 }
@@ -292,22 +296,14 @@ async fn set_zone(
     }
 }
 
-#[derive(Deserialize)]
-struct QobuzBrowseSpeaker {
-    /// Empty or absent: choose automatically.
-    #[serde(default)]
-    speaker_id: Option<String>,
-}
-
-async fn set_qobuz_browse_speaker(
+/// `PUT api/music`: `{qobuz_enabled, tunein_enabled, qobuz_browse_speaker}`; absent fields
+/// stay as they are, an empty `qobuz_browse_speaker` means automatic.
+async fn set_music(
     State(state): State<AdminState>,
-    Json(body): Json<QobuzBrowseSpeaker>,
+    Json(settings): Json<crate::coordinator::MusicSettings>,
 ) -> Response {
     let (reply, rx) = oneshot::channel();
-    let command = IoCommand::SetQobuzBrowseSpeaker {
-        speaker_id: body.speaker_id,
-        reply,
-    };
+    let command = IoCommand::SetMusicSettings { settings, reply };
     if state.from_api.send(command).await.is_err() {
         return unavailable();
     }

@@ -38,6 +38,7 @@ pub fn new_hw_channel_ids() -> HwChannelIds {
 
 pub use crate::zone_enrich::apply_cover_proxy;
 pub use crate::zone_publish::{apply_zone_update, publish_zone_state};
+pub(crate) use admin::MusicSettings;
 pub(crate) use diagnosis::DiagnosisReport;
 
 /// Run the coordinator. `speaker_events` is the channel speaker discovery and poll tasks report
@@ -316,8 +317,11 @@ pub async fn run(
                 });
                 let _ = reply.send(result);
             }
-            IoCommand::SetQobuzBrowseSpeaker { speaker_id, reply } => {
-                let result = admin::set_qobuz_browse_speaker(&speaker_manager, speaker_id).map(|()| {
+            IoCommand::SetMusicSettings { settings, reply } => {
+                let result = admin::set_music_settings(&speaker_manager, settings).map(|qobuz| {
+                    if let Some(added) = qobuz {
+                        let _ = events.send(IoEvent::ServicesChanged { added });
+                    }
                     diagnosis::gather(
                         &mac_id,
                         serial_with_config.is_some(),
