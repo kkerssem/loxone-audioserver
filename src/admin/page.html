@@ -7,21 +7,19 @@
 <style>
 :root {
   --bg: #f0f0f0; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6;
-  --bar: #2f2f31; --hero: #6f3a63; --hero-text: #ffffff; --accent: #4f8f37;
+  --hero: #6f3a63; --hero-text: #ffffff; --accent: #4f8f37;
   --danger: #c0392b; --danger-bg: #fdecea; --ok: #2e7d32; --input: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #161618; --card: #222225; --text: #ececee; --muted: #a0a0a8; --line: #34343a;
-    --bar: #0f0f10; --hero: #4d2845; --hero-text: #ffffff; --accent: #7cc25f;
+    --hero: #4d2845; --hero-text: #ffffff; --accent: #7cc25f;
     --danger: #ff6b5b; --danger-bg: #3a1d1a; --ok: #7cc25f; --input: #2b2b2f;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.bar { background: var(--bar); color: #fff; padding: 12px 16px; font-weight: 600; letter-spacing: .02em; }
-.bar span { color: var(--accent); }
 .hero { background: var(--hero); color: var(--hero-text); padding: 28px 16px; }
 .wrap { max-width: 1080px; margin: 0 auto; }
 .hero h1 { margin: 0 0 12px; font-size: 34px; font-weight: 500; line-height: 1.1; }
@@ -80,7 +78,6 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
 </style>
 </head>
 <body>
-<div class="bar"><div class="wrap"><span>●</span> Audioserver</div></div>
 <header class="hero"><div class="wrap">
   <h1 id="h-name">Audioserver</h1>
   <dl><dt>Serial number</dt><dd id="h-serial">…</dd><dt>Version</dt><dd id="h-version">…</dd></dl>
@@ -194,18 +191,20 @@ function render(s) {
     ? el("ul", { className: "problems" }, ...problems.map(p => el("li", { textContent: p })))
     : el("span", { className: "allgood", textContent: "None: every zone has what it needs." }));
   if (dirty.size === 0) renderZones();
+  renderDevices();
 }
 setInterval(() => {
   const u = $("uptime");
   if (u) u.lastChild.textContent = duration(uptimeBase + (Date.now() - uptimeAt) / 1000);
 }, 30000);
 
-// Speakers found on the network. A zone bound by address alone reports its address as the
-// id and has no name: that one is not a discovered speaker other zones could pick.
-function speakers() {
+// Speakers found on the network, with the zone using each. A zone bound by address alone
+// reports its address as the id and has no name: that one is not a discovered speaker other
+// zones could pick, so it is left out unless `withManual` (the Network tab's device list).
+function speakers(withManual = false) {
   const d = status.diagnosis, all = [];
   for (const z of d.zones)
-    if (typeof z.speaker === "object" && !(z.speaker.id === z.speaker.host && !z.speaker.name))
+    if (typeof z.speaker === "object" && (withManual || !(z.speaker.id === z.speaker.host && !z.speaker.name)))
       all.push({ ...z.speaker, zone: z.zone });
   for (const sp of d.unbound_speakers) all.push(sp);
   const seen = new Set();
@@ -221,7 +220,8 @@ function renderZones() {
     return;
   }
   const sps = speakers();
-  list.replaceChildren(...d.zones.map(z => zoneRow(z, status.bindings[z.zone] || {}, sps, d.cast_devices)));
+  const zones = [...d.zones].sort((a, b) => a.zone - b.zone);
+  list.replaceChildren(...zones.map(z => zoneRow(z, status.bindings[z.zone] || {}, sps, d.cast_devices)));
 }
 
 function zoneRow(z, b, sps, casts) {
@@ -298,10 +298,22 @@ async function loadNetwork() {
       field("Miniserver (TCP)", p.miniserver), field("Loxone Config search (UDP)", p.discovery_udp),
       field("Admin page (TCP)", p.admin ? p.admin + " and " + p.remote + "/admin/" : p.remote + "/admin/"));
   } catch (e) { $("net-fields").replaceChildren(el("span", { className: "msg err", textContent: e.message })); }
+  renderDevices();
+}
+
+// Every speaker and Cast device the audioserver knows: found on the network, or set on a zone
+// (a speaker by address, a Cast device the last search did not see). Redrawn with each status,
+// so it does not depend on the status having arrived before the tab was opened.
+function renderDevices() {
   if (!status) return;
-  const rows = [];
-  for (const s of speakers()) rows.push([s.name, kindLabel(s.kind), s.host, s.zone ?? "—"]);
-  for (const c of status.diagnosis.cast_devices) rows.push([c.name, "Google Cast", c.host, c.zone ?? "—"]);
+  const d = status.diagnosis, rows = [];
+  for (const s of speakers(true)) rows.push([s.name || "—", kindLabel(s.kind), s.host, s.zone ?? "—"]);
+  for (const c of d.cast_devices) rows.push([c.name, "Google Cast", c.host, c.zone ?? "—"]);
+  for (const z of d.zones) {
+    const c = z.cast_device;
+    if (typeof c === "object" && !d.cast_devices.some(k => k.id === c.id))
+      rows.push([c.name || c.id, "Google Cast", c.found ? "—" : "not found", z.zone]);
+  }
   $("devices").replaceChildren(...(rows.length
     ? rows.map(r => el("tr", {}, ...r.map(v => el("td", { textContent: v }))))
     : [el("tr", {}, el("td", { colSpan: 4, className: "muted", textContent: "Nothing found yet." }))]));
