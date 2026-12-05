@@ -222,6 +222,7 @@ async fn cors_proxy_handler(
     if !status.is_success() {
         warn!(%status, %fetch_url, "cors-proxy upstream non-success");
     }
+    let stream = cache_bust == crate::speaker::kef_legacy::STREAM_RELAY_ID;
     let mut response_builder = Response::builder().status(status);
     if let Some(headers) = response_builder.headers_mut() {
         *headers = reqwest_response.headers().clone();
@@ -232,10 +233,36 @@ async fn cors_proxy_handler(
             }
         }
     }
-    response_builder
+    let mut response = response_builder
         .body(Body::from_stream(reqwest_response.bytes_stream()))
         .unwrap()
-        .into_response()
+        .into_response();
+    if stream {
+        relay_as_stream(&mut response);
+    }
+    response
+}
+
+/// Answer a relayed audio stream the way Icecast does: HTTP/1.0, no length, the body ends when
+/// the connection closes. hyper otherwise sends a body of unknown length chunked, and a KEF LSX
+/// refuses a FLAC stream sent chunked (MP3 it plays). The upstream's own hop-by-hop headers
+/// are not forwarded: a `transfer-encoding` would bring the chunking back.
+fn relay_as_stream(response: &mut Response) {
+    *response.version_mut() = axum::http::Version::HTTP_10;
+    let headers = response.headers_mut();
+    for name in [
+        header::TRANSFER_ENCODING,
+        header::CONNECTION,
+        header::TE,
+        header::TRAILER,
+    ] {
+        headers.remove(name);
+    }
+    headers.remove("keep-alive");
+    headers.insert(
+        header::CONNECTION,
+        header::HeaderValue::from_static("close"),
+    );
 }
 
 #[axum::debug_handler]
@@ -596,8 +623,75 @@ pub fn format_roomfav_changed_event(playerid: usize, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{proxy_fetch_url, unmatched_http};
+    use super::{proxy_fetch_url, relay_as_stream, unmatched_http};
     use axum::http::{HeaderMap, Method, StatusCode, Uri};
+
+    /// What the speaker receives: a relayed stream is answered HTTP/1.0 without chunking and
+    /// ends when the connection closes; anything else keeps hyper's chunked HTTP/1.1.
+    #[tokio::test]
+    async fn a_relayed_stream_is_sent_without_chunking() {
+        use axum::{body::Body, response::Response, routing::get, Router};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Upstream station, read back through reqwest as the cors-proxy does.
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream_url = format!("http://{}/live", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let station = Router::new().route(
+                "/live",
+                get(|| async { ([("content-type", "audio/flac")], "fLaC-frames") }),
+            );
+            axum::serve(upstream, station).await.unwrap()
+        });
+        let relay = move |stream: bool| {
+            let upstream_url = upstream_url.clone();
+            async move {
+                let upstream = reqwest::get(&upstream_url).await.unwrap();
+                let mut response = Response::builder()
+                    .header("content-type", "audio/flac")
+                    .header("transfer-encoding", "chunked")
+                    .body(Body::from_stream(upstream.bytes_stream()))
+                    .unwrap();
+                if stream {
+                    relay_as_stream(&mut response);
+                }
+                response
+            }
+        };
+        let (relay_stream, relay_cover) = (relay.clone(), relay);
+
+        let app = Router::new()
+            .route("/stream", get(move || relay_stream(true)))
+            .route("/cover", get(move || relay_cover(false)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let fetch = |path: &'static str| async move {
+            let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+            socket
+                .write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut raw = Vec::new();
+            // A close-delimited body ends with the connection; a chunked one does not.
+            let _ = tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                socket.read_to_end(&mut raw),
+            )
+            .await;
+            String::from_utf8_lossy(&raw).to_lowercase()
+        };
+        let stream = fetch("/stream").await;
+        assert!(stream.starts_with("http/1.0 200"), "{stream}");
+        assert!(!stream.contains("transfer-encoding"), "{stream}");
+        assert!(stream.contains("connection: close"));
+        assert!(stream.ends_with("\r\n\r\nflac-frames"), "{stream}");
+
+        let cover = fetch("/cover").await;
+        assert!(cover.starts_with("http/1.1 200"), "{cover}");
+        assert!(cover.contains("transfer-encoding: chunked"), "{cover}");
+    }
 
     #[tokio::test]
     async fn unmatched_http_answers_not_found() {
