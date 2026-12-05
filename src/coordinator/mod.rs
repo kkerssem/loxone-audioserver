@@ -50,6 +50,8 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let mac_id = app_config.serial.clone();
     let cover_proxy_base = app_config.cover_proxy_base();
+    // A KEF LSX cannot fetch HTTPS streams: they reach it through our own 7091 relay.
+    crate::speaker::kef_legacy::set_stream_relay(&cover_proxy_base);
     let mut runtime = LoxoneRuntimeState::default();
     let mut serial_with_config: Option<SerialWithConfig> = load_serial_config();
     let mut zones: Vec<ZoneDescriptor> = Vec::new();

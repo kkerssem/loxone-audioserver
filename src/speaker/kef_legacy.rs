@@ -15,6 +15,10 @@
 //!
 //! Radio stations play here from their Loxone audiopath (`tunein:station:…`, `custom:…`, a
 //! URL), resolved to a fresh stream URL each time. Verified on an LSX, 2026-12-05.
+//!
+//! The LSX cannot fetch HTTPS (`SetAVTransportURI` answers HTTP 500 "Invalid Args Value"), and
+//! most TuneIn streams are HTTPS: those go through the audioserver's own 7091 `cors-proxy`,
+//! which relays the stream as plain HTTP (verified with the same station over a relay).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -41,6 +45,32 @@ const MUTE_BIT: u8 = 0x80;
 /// Standby timer (`0x30`) and speaker orientation (`0x40`) bits, kept when changing input.
 const KEEP_BITS: u8 = 0x70;
 const INPUT_WIFI: u8 = 2;
+
+/// Base URL of our 7091 server (`http://host:7091`), set once at startup; HTTPS streams are
+/// relayed through its `cors-proxy`.
+static STREAM_RELAY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn set_stream_relay(base: &str) {
+    let _ = STREAM_RELAY.set(base.trim_end_matches('/').to_string());
+}
+
+/// The URL the speaker can fetch: HTTPS through the relay at `relay`, anything else as is.
+fn speaker_fetch_url(url: &str, relay: Option<&str>) -> String {
+    match relay {
+        Some(base)
+            if url
+                .trim_start()
+                .to_ascii_lowercase()
+                .starts_with("https://") =>
+        {
+            format!(
+                "{base}/cors-proxy?url={}&id=stream",
+                urlencoding::encode(url.trim())
+            )
+        }
+        _ => url.to_string(),
+    }
+}
 
 /// One control burst: connecting (with retries while another client holds the port) and
 /// its requests.
@@ -399,7 +429,7 @@ impl SpeakerBackend for KefLegacy {
             audiopath: audiopath.to_string(),
             title,
             cover_url: resolved.cover_url.unwrap_or_default(),
-            url: resolved.stream_url,
+            url: speaker_fetch_url(&resolved.stream_url, STREAM_RELAY.get().map(String::as_str)),
             content_type: resolved.content_type,
         })
         .await
@@ -612,6 +642,24 @@ mod tests {
         assert_eq!(
             xml_field(&didl, "dc:title").as_deref(),
             Some("Rock & Roll FM")
+        );
+    }
+
+    #[test]
+    fn https_streams_go_through_the_relay() {
+        let relay = Some("http://10.0.0.2:7091");
+        assert_eq!(
+            speaker_fetch_url("https://icecast.example.org/radio2-bb-mp3", relay),
+            "http://10.0.0.2:7091/cors-proxy?url=https%3A%2F%2Ficecast.example.org%2Fradio2-bb-mp3&id=stream"
+        );
+        assert_eq!(
+            speaker_fetch_url("http://icecast.example.org/live.mp3", relay),
+            "http://icecast.example.org/live.mp3",
+            "plain HTTP is fetched directly"
+        );
+        assert_eq!(
+            speaker_fetch_url("https://icecast.example.org/x", None),
+            "https://icecast.example.org/x"
         );
     }
 
