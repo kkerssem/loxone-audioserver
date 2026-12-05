@@ -36,7 +36,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 
 ## UPnP renderers
 
-All four speakers announce a UPnP MediaRenderer (SSDP `urn:schemas-upnp-org:device:MediaRenderer:1`) with AVTransport, RenderingControl and ConnectionManager: the LS60, Mu-so and Beoplay M3 on GUPnP, the LSX on KEF's own KnOS stack. The audioserver uses UPnP for the LSX only; the other speakers play radio from the Loxone App through Google Cast. Probed 2026-12-05 by sending `SetAVTransportURI` + `Play` and watching `GetTransportInfo` for 8 s:
+All four speakers announce a UPnP MediaRenderer (SSDP `urn:schemas-upnp-org:device:MediaRenderer:1`) with AVTransport, RenderingControl and ConnectionManager: the LS60, Mu-so and Beoplay M3 on GUPnP, the LSX on KEF's own KnOS stack. The audioserver plays radio from the Loxone App through them, with Google Cast as the fallback for what a renderer cannot play ([radio-cast.md](../radio-cast.md#where-a-station-plays)). Probed 2026-12-05 by sending `SetAVTransportURI` + `Play` and watching `GetTransportInfo` for 8 s:
 
 | Stream | Mu-so | Beoplay M3 | LSX | LS60 |
 |--------|-------|------------|-----|------|

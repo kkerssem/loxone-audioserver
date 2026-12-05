@@ -1,6 +1,35 @@
-# Radio playback via TuneIn + Google Cast
+# Radio playback: TuneIn and custom streams, on the speaker or through Google Cast
 
 V2 Loxone UI wire commands for radio, implemented in this audioserver.
+
+## Where a station plays
+
+A station started from the Loxone App plays on the zone's own speaker, through its UPnP renderer ([`src/upnp/`](../src/upnp/)), whenever a speaker is bound to the zone. Google Cast is the fallback:
+
+| Zone | Radio |
+|------|-------|
+| Speaker bound (KEF LSX, KEF W2, Naim Mu-so, Beoplay M3) | On the speaker over UPnP |
+| Speaker bound, the station is HLS or the renderer does not start it, `cast_device_id` set | Through Cast instead |
+| No speaker bound, `cast_device_id` set | Through Cast |
+| Neither | **Offline** (idle until mapped) |
+
+How it works:
+1. The coordinator sends `PlayStation({"audiopath": …})` to the zone's speaker ([`transport.rs`](../src/coordinator/transport.rs)).
+2. The backend wakes the speaker (a KEF into its Wi-Fi input), resolves the station to a fresh stream URL, and plays it with `SetAVTransportURI` + `Play` ([`upnp/stream.rs`](../src/upnp/stream.rs)). The renderer is found by SSDP on the speaker's address and remembered; the KEF LSX has a fixed one on port 8080.
+3. The play counts only once the renderer reports `PLAYING` (within 8 s; the KEF LSX, which has no Cast, only logs a warning). Otherwise, or for an HLS stream (no renderer plays HLS), the zone task sends `SpeakerEvent::RadioFailed`, and the coordinator plays the station through Cast when the zone has a `cast_device_id`.
+4. The speaker's own status shows the stream as UPnP with the title we sent (StreamUnlimited `serviceID: UPnP`, B&O source `dlna:…`). The backend recognises it by that title and adds the station (live, its audiopath), so it is kept as the zone's last played station and as a room favorite.
+5. Pause stops the stream (live radio has no pause), and play starts it again. A voice message through Cast restarts it afterwards.
+
+Some renderers get the stream through the audioserver's relay on 7091 (`/cors-proxy/stream?url=…`, one parameter, HTTP/1.0 without chunking, Ogg FLAC repackaged as FLAC):
+
+| Speaker | Relayed | Why |
+|---------|---------|-----|
+| KEF LSX | HTTPS and Ogg FLAC | It fetches neither |
+| Naim Mu-so | HTTPS and Ogg FLAC | Plays them directly too; relayed like the LSX |
+| KEF W2 (LS60) | Every stream | It closes the connection for internet radio URLs given directly |
+| Beoplay M3 | Every stream, at `/cors-proxy/stream/beo` | It checks the server's `Content-Type`: `audio/flac` is sent as `audio/x-flac`, `audio/aac` / `audio/aacp` as `audio/vnd.dlna.adts` |
+
+Probes behind this: [speakers/README.md](speakers/README.md#upnp-renderers).
 
 ## Architecture
 
@@ -24,7 +53,7 @@ sequenceDiagram
   AS->>Cast: transport
 ```
 
-No stream proxy: the Cast device fetches the HTTPS URL directly.
+Through Cast there is no stream proxy: the Cast device fetches the HTTPS URL directly.
 
 ## V2 wire matrix
 
@@ -73,7 +102,7 @@ Not `serviceplay/spotify/…`. `parentpath` suffixes are Spotify-only.
 
 ## Cast device mapping
 
-Radio playback requires an explicit **`cast_device_id`** per zone in `audioserver-config.json` `players[]` (Google Cast mDNS TXT `id=` — 32 hex chars, no hyphens).
+Radio through Cast needs an explicit **`cast_device_id`** per zone in `audioserver-config.json` `players[]` (Google Cast mDNS TXT `id=` — 32 hex chars, no hyphens). A zone with a bound speaker only needs it for stations the speaker cannot play (HLS) and for voice messages.
 
 1. Discover Cast speakers on the LAN: `dns-sd -B _googlecast._tcp`, then `dns-sd -L "<instance>" _googlecast._tcp` and copy the TXT `id=`
 2. Set `cast_device_id` on that zone's row in `audioserver-config.json` and restart the daemon
@@ -81,17 +110,7 @@ Radio playback requires an explicit **`cast_device_id`** per zone in `audioserve
 
 Implementation: [`cast/matcher.rs`](../src/cast/matcher.rs)
 
-### Zone types
-
-| Mapping | Radio |
-|---------|-------|
-| `cast_device_id` set (e.g. Beoplay M3, Mu-so Qb 2) | Yes |
-| No `cast_device_id`, speaker `kef_legacy` (KEF LSX) | Yes, on the speaker over UPnP |
-| No `cast_device_id`, any other speaker | **Offline** (idle until mapped) |
-
-If `cast_device_id` is configured but the speaker is not on LAN, playback fails immediately (no fallback to other discovery methods).
-
-A zone without `cast_device_id` whose speaker plays streams itself (a first-generation KEF LSX, `kef_legacy`) plays radio on that speaker over UPnP instead. See [speakers/kef-legacy.md](speakers/kef-legacy.md). A Cast play that fails no longer leaves the zone marked as Cast radio.
+If `cast_device_id` is configured but the speaker is not on LAN, a Cast play fails immediately (no fallback to other discovery methods). A Cast play that fails does not leave the zone marked as Cast radio.
 
 ## Cast remote sync
 

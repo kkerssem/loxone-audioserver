@@ -25,18 +25,17 @@ use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Result};
 use async_trait::async_trait;
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tracing::{debug, warn};
 
-use super::{SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus};
-use crate::player_state::Mode;
+use super::{SpeakerBackend, SpeakerPower, SpeakerStatus};
+use crate::upnp::stream::{fetch_target, stream_relay, PlayedStream, RelayPolicy};
+use crate::upnp::{self, hms_seconds, transport_mode, xml_escape, xml_field};
 
 const CONTROL_PORT: u16 = super::discovery::KEF_LEGACY_PORT;
 const UPNP_PORT: u16 = 8080;
-const AV_TRANSPORT: &str = "/AVTransport/ctrl";
-const AV_TRANSPORT_TYPE: &str = "urn:schemas-upnp-org:service:AVTransport:1";
 
 const REG_SOURCE: u8 = 0x30;
 const REG_VOLUME: u8 = 0x25;
@@ -46,61 +45,9 @@ const MUTE_BIT: u8 = 0x80;
 const KEEP_BITS: u8 = 0x70;
 const INPUT_WIFI: u8 = 2;
 
-/// Base URL of our 7091 server (`http://host:7091`), set once at startup; HTTPS streams are
-/// relayed through its `cors-proxy`.
-static STREAM_RELAY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// `id` of a cors-proxy URL that relays an audio stream (answered without chunking).
-pub const STREAM_RELAY_ID: &str = "stream";
-
-pub fn set_stream_relay(base: &str) {
-    let _ = STREAM_RELAY.set(base.trim_end_matches('/').to_string());
-}
-
-/// The URL the speaker can fetch: through the relay at `relay` for HTTPS (the speaker cannot
-/// fetch it) and for Ogg FLAC (`ogg_flac`: the relay repackages it as plain FLAC, which is all
-/// the speaker plays), anything else as is.
-fn speaker_fetch_url(url: &str, relay: Option<&str>, ogg_flac: bool) -> String {
-    match relay {
-        Some(base) if ogg_flac || is_https(url) => {
-            format!(
-                "{base}{}?url={}",
-                crate::remote::STREAM_RELAY_PATH,
-                urlencoding::encode(url.trim())
-            )
-        }
-        _ => url.to_string(),
-    }
-}
-
-fn is_https(url: &str) -> bool {
-    url.trim_start()
-        .to_ascii_lowercase()
-        .starts_with("https://")
-}
-
 /// How long a stream may take to start before the speaker is taken not to play it (a live
 /// stream starts within about 1.5 s on an LSX).
 const PLAY_START_TIMEOUT: Duration = Duration::from_secs(8);
-
-/// Bytes of a stream read to recognise its format.
-const STREAM_PROBE_BYTES: usize = 512;
-
-/// Whether the stream at `url` is Ogg FLAC (Radio Paradise's FLAC stream is), from its first
-/// bytes. Best effort: a stream that cannot be read now is taken as not Ogg FLAC.
-async fn is_ogg_flac_stream(http: &reqwest::Client, url: &str) -> bool {
-    let Ok(mut response) = http.get(url).send().await else {
-        return false;
-    };
-    let mut head = Vec::new();
-    while head.len() < STREAM_PROBE_BYTES {
-        match response.chunk().await {
-            Ok(Some(chunk)) => head.extend_from_slice(&chunk),
-            _ => break,
-        }
-    }
-    crate::ogg_flac::is_ogg_flac(&head)
-}
 
 /// One control burst: connecting (with retries while another client holds the port) and
 /// its requests.
@@ -110,7 +57,7 @@ const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
 /// closed (LSX, 2026-12-05). A longer pause made every volume step wait for it.
 const CONTROL_BUSY_RETRY: Duration = Duration::from_millis(50);
 /// One UPnP request.
-const UPNP_TIMEOUT: Duration = Duration::from_secs(3);
+const UPNP_TIMEOUT: Duration = upnp::REQUEST_TIMEOUT;
 
 /// How a stream play waits for a speaker it had to wake first.
 #[derive(Clone, Copy, Debug)]
@@ -127,19 +74,10 @@ impl WakeTiming {
     };
 }
 
-/// A stream this backend started, shown while it plays and replayed by play.
-#[derive(Clone, Debug, PartialEq)]
-struct PlayedStream {
-    audiopath: String,
-    title: String,
-    cover_url: String,
-    url: String,
-    content_type: String,
-}
-
 pub struct KefLegacy {
     control_addr: String,
-    upnp_base: String,
+    /// The LSX renderer: fixed paths on :8080, version 1 services.
+    renderer: upnp::Renderer,
     http: reqwest::Client,
     /// Serializes control bursts: the speaker takes one connection at a time.
     control: tokio::sync::Mutex<()>,
@@ -158,7 +96,7 @@ impl KefLegacy {
     fn with_endpoints(control_addr: String, upnp_base: String) -> Self {
         Self {
             control_addr,
-            upnp_base,
+            renderer: upnp::Renderer::fixed_v1(&upnp_base),
             http: reqwest::Client::builder()
                 .timeout(UPNP_TIMEOUT)
                 .build()
@@ -235,33 +173,11 @@ impl KefLegacy {
     }
 
     async fn soap(&self, action: &str, args: &str) -> Result<String> {
-        let response = self
-            .http
-            .post(format!("{}{AV_TRANSPORT}", self.upnp_base))
-            .header("Content-Type", "text/xml; charset=\"utf-8\"")
-            .header("SOAPACTION", format!("\"{AV_TRANSPORT_TYPE}#{action}\""))
-            .body(soap_envelope(action, args))
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    anyhow!("upnp {action}: timed out")
-                } else {
-                    anyhow!("upnp {action}: {e}")
-                }
-            })?;
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        if !status.is_success() {
-            let reason = xml_field(&body, "errorDescription").unwrap_or_default();
-            bail!("upnp {action}: http {status} {reason}");
-        }
-        Ok(body)
+        self.renderer.av(&self.http, action, args).await
     }
 
     async fn transport_state(&self) -> Result<String> {
-        let body = self.soap("GetTransportInfo", "").await?;
-        Ok(xml_field(&body, "CurrentTransportState").unwrap_or_default())
+        self.renderer.transport_state(&self.http).await
     }
 
     /// Wake the speaker into Wi-Fi (the input UPnP plays on), keeping its standby timer and
@@ -292,7 +208,12 @@ impl KefLegacy {
     /// URL or not play it yet, so it is sent again until it plays or the timeout passes.
     async fn play_stream(&self, stream: &PlayedStream) -> Result<()> {
         let woke = self.wake_to_wifi().await?;
-        let metadata = didl(stream);
+        let metadata = upnp::didl(
+            &stream.title,
+            &stream.cover_url,
+            &stream.url,
+            &stream.content_type,
+        );
         let set_uri = format!(
             "<CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
             xml_escape(&stream.url),
@@ -369,29 +290,6 @@ impl KefLegacy {
     }
 
     /// Whether the transport reaches `PLAYING` / `TRANSITIONING` within a few seconds.
-    /// The URL the speaker fetches a station from, and its content type: an Ogg FLAC stream
-    /// over plain HTTP goes through `relay` too, which repackages it as `audio/flac`. HTTPS goes
-    /// through the relay anyway, which repackages Ogg FLAC there as well.
-    async fn fetch_target(
-        &self,
-        stream_url: &str,
-        content_type: String,
-        relay: Option<&str>,
-    ) -> (String, String) {
-        let ogg_flac = relay.is_some()
-            && !is_https(stream_url)
-            && is_ogg_flac_stream(&self.http, stream_url).await;
-        if ogg_flac {
-            debug!(addr = %self.control_addr, "ogg flac stream relayed as flac");
-        }
-        let content_type = if ogg_flac {
-            "audio/flac".to_string()
-        } else {
-            content_type
-        };
-        (speaker_fetch_url(stream_url, relay, ogg_flac), content_type)
-    }
-
     async fn starts_playing(&self) -> bool {
         self.plays_within(self.wake.retry * 4).await
     }
@@ -433,10 +331,7 @@ impl KefLegacy {
                 status.cover_url = played.cover_url.clone();
                 status.live = true;
                 status.position_s = 0;
-                status.station = Some(std::sync::Arc::new(SpeakerStation {
-                    audiopath: played.audiopath.clone(),
-                    media: json!({ "audiopath": played.audiopath }),
-                }));
+                status.station = Some(std::sync::Arc::new(played.station()));
             }
             None => status.title = title,
         }
@@ -511,13 +406,14 @@ impl SpeakerBackend for KefLegacy {
         } else {
             resolved.title
         };
-        let (url, content_type) = self
-            .fetch_target(
-                &resolved.stream_url,
-                resolved.content_type,
-                STREAM_RELAY.get().map(String::as_str),
-            )
-            .await;
+        let (url, content_type) = fetch_target(
+            &self.http,
+            &resolved.stream_url,
+            resolved.content_type,
+            stream_relay(),
+            RelayPolicy::WhenNeeded,
+        )
+        .await;
         self.play_stream(&PlayedStream {
             audiopath: audiopath.to_string(),
             title,
@@ -571,101 +467,12 @@ fn input_name(code: u8) -> &'static str {
     }
 }
 
-/// Player mode for a UPnP transport state. A stream we started reads as paused once stopped
-/// (pause stops live radio), so the zone keeps showing it and play restarts it.
-fn transport_mode(state: &str, ours: bool) -> Option<Mode> {
-    match state {
-        "PLAYING" | "TRANSITIONING" => Some(Mode::Play),
-        "PAUSED_PLAYBACK" => Some(Mode::Pause),
-        "STOPPED" if ours => Some(Mode::Pause),
-        _ => None,
-    }
-}
-
-/// `h:mm:ss` → seconds.
-fn hms_seconds(time: &str) -> Option<i64> {
-    let mut seconds = 0i64;
-    for part in time.split('.').next()?.split(':') {
-        seconds = seconds * 60 + part.trim().parse::<i64>().ok()?;
-    }
-    Some(seconds)
-}
-
-fn soap_envelope(action: &str, args: &str) -> String {
-    format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\
-         <s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" \
-         s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\"><s:Body>\
-         <u:{action} xmlns:u=\"{AV_TRANSPORT_TYPE}\"><InstanceID>0</InstanceID>{args}</u:{action}>\
-         </s:Body></s:Envelope>"
-    )
-}
-
-/// DIDL-Lite description of a live stream; the speaker reports its title back.
-fn didl(stream: &PlayedStream) -> String {
-    let cover = if stream.cover_url.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<upnp:albumArtURI>{}</upnp:albumArtURI>",
-            xml_escape(&stream.cover_url)
-        )
-    };
-    let mime = if stream.content_type.is_empty() {
-        "audio/mpeg"
-    } else {
-        &stream.content_type
-    };
-    format!(
-        "<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" \
-         xmlns:dc=\"http://purl.org/dc/elements/1.1/\" \
-         xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\">\
-         <item id=\"1\" parentID=\"0\" restricted=\"1\"><dc:title>{}</dc:title>{cover}\
-         <upnp:class>object.item.audioItem.audioBroadcast</upnp:class>\
-         <res protocolInfo=\"http-get:*:{}:*\">{}</res></item></DIDL-Lite>",
-        xml_escape(&stream.title),
-        xml_escape(mime),
-        xml_escape(&stream.url)
-    )
-}
-
-/// Text of the first `<tag …>…</tag>` element (attributes allowed), unescaped.
-fn xml_field(xml: &str, tag: &str) -> Option<String> {
-    let open = format!("<{tag}");
-    let mut from = 0;
-    while let Some(found) = xml[from..].find(&open) {
-        let start = from + found;
-        let after = &xml[start + open.len()..];
-        // `<tag>` or `<tag attr…>`, not `<tagOther>`.
-        if after.starts_with('>') || after.starts_with(' ') {
-            let body_start = start + open.len() + after.find('>')? + 1;
-            let end = xml[body_start..].find(&format!("</{tag}>"))?;
-            return Some(xml_unescape(&xml[body_start..body_start + end]));
-        }
-        from = start + open.len();
-    }
-    None
-}
-
-fn xml_escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-fn xml_unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player_state::Mode;
+    use crate::upnp::xml_unescape;
+    use serde_json::json;
 
     #[test]
     fn source_byte_keeps_timer_and_orientation() {
@@ -727,7 +534,12 @@ mod tests {
             url: "http://example.org/live?x=1&y=2".into(),
             content_type: "audio/aac".into(),
         };
-        let didl = didl(&stream);
+        let didl = upnp::didl(
+            &stream.title,
+            &stream.cover_url,
+            &stream.url,
+            &stream.content_type,
+        );
         assert!(didl.contains("<dc:title>Rock &amp; Roll FM</dc:title>"));
         assert!(didl.contains("protocolInfo=\"http-get:*:audio/aac:*\""));
         assert!(didl.contains(">http://example.org/live?x=1&amp;y=2</res>"));
@@ -735,29 +547,6 @@ mod tests {
         assert_eq!(
             xml_field(&didl, "dc:title").as_deref(),
             Some("Rock & Roll FM")
-        );
-    }
-
-    #[test]
-    fn https_streams_go_through_the_relay() {
-        let relay = Some("http://10.0.0.2:7091");
-        assert_eq!(
-            speaker_fetch_url("https://icecast.example.org/radio2-bb-mp3", relay, false),
-            "http://10.0.0.2:7091/cors-proxy/stream?url=https%3A%2F%2Ficecast.example.org%2Fradio2-bb-mp3"
-        );
-        assert_eq!(
-            speaker_fetch_url("http://icecast.example.org/live.mp3", relay, false),
-            "http://icecast.example.org/live.mp3",
-            "plain HTTP is fetched directly"
-        );
-        assert_eq!(
-            speaker_fetch_url("https://icecast.example.org/x", None, false),
-            "https://icecast.example.org/x"
-        );
-        assert_eq!(
-            speaker_fetch_url("http://stream.example.org/flac", relay, true),
-            "http://10.0.0.2:7091/cors-proxy/stream?url=http%3A%2F%2Fstream.example.org%2Fflac",
-            "plain HTTP Ogg FLAC is relayed, to be repackaged"
         );
     }
 
@@ -777,47 +566,6 @@ mod tests {
 
     /// Local stand-ins for both APIs: a TCP control server holding a source and volume byte,
     /// and an HTTP AVTransport that records actions.
-    #[tokio::test]
-    async fn an_ogg_flac_station_goes_through_the_relay() {
-        use axum::{routing::get, Router};
-        let (ogg, _) = crate::ogg_flac::sample_stream();
-        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let base = format!("http://{}", upstream.local_addr().unwrap());
-        tokio::spawn(async move {
-            let station = Router::new()
-                .route("/flac", get(move || async move { ogg.clone() }))
-                .route("/mp3", get(|| async { b"ID3\x04\x00 mp3 frames".to_vec() }));
-            axum::serve(upstream, station).await.unwrap()
-        });
-        let backend = fake::serve(fake::Speaker::default()).await;
-        let relay = Some("http://10.0.0.2:7091");
-
-        let (url, content_type) = backend
-            .fetch_target(&format!("{base}/flac"), "audio/mpeg".into(), relay)
-            .await;
-        assert!(
-            url.starts_with("http://10.0.0.2:7091/cors-proxy/stream?url="),
-            "{url}"
-        );
-        assert!(
-            !url.contains('&'),
-            "the LSX drops what follows a '&': {url}"
-        );
-        assert_eq!(content_type, "audio/flac");
-
-        // Other streams over plain HTTP are fetched directly, as before.
-        let mp3 = format!("{base}/mp3");
-        let (url, content_type) = backend.fetch_target(&mp3, "audio/mpeg".into(), relay).await;
-        assert_eq!(
-            (url.as_str(), content_type.as_str()),
-            (mp3.as_str(), "audio/mpeg")
-        );
-        // No relay known: nothing to repackage through.
-        let flac = format!("{base}/flac");
-        let (url, _) = backend.fetch_target(&flac, String::new(), None).await;
-        assert_eq!(url, flac);
-    }
-
     mod fake {
         use super::*;
         use axum::{extract::State, http::HeaderMap, routing::post, Router};
@@ -865,7 +613,7 @@ mod tests {
             let upnp = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let upnp_base = format!("http://{}", upnp.local_addr().unwrap());
             let app = Router::new()
-                .route(AV_TRANSPORT, post(av_transport))
+                .route("/AVTransport/ctrl", post(av_transport))
                 .with_state(speaker);
             tokio::spawn(async move { axum::serve(upnp, app).await.unwrap() });
             let mut backend = KefLegacy::with_endpoints(control_addr, upnp_base);
@@ -1106,7 +854,7 @@ mod tests {
     #[ignore = "needs a real KEF LSX on the LAN; starts playback"]
     async fn live_kef_legacy() {
         if let Ok(relay) = std::env::var("KEF_LEGACY_RELAY") {
-            set_stream_relay(&relay);
+            crate::upnp::stream::set_stream_relay(&relay);
         }
         let host = std::env::var("KEF_LEGACY_LIVE").expect("KEF_LEGACY_LIVE=<ip>");
         let backend = KefLegacy::new(&host);

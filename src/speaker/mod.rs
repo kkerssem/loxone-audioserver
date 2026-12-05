@@ -69,12 +69,6 @@ impl SpeakerKind {
         matches!(self, Self::NaimStream800)
     }
 
-    /// Whether the speaker plays Loxone radio stations (TuneIn, custom, a URL) itself, from
-    /// their audiopath (`PlayStation({"audiopath": …})`), instead of through Google Cast.
-    pub fn plays_streams(self) -> bool {
-        matches!(self, Self::KefLegacy)
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::KefStream800 => "kef_stream800",
@@ -186,6 +180,23 @@ pub enum SpeakerCommand {
     PlayItem(Arc<serde_json::Value>),
     /// Next (`true`) or previous track.
     Skip(bool),
+}
+
+impl SpeakerCommand {
+    /// The Loxone radio audiopath of a station played from it (`PlayStation({"audiopath"})`).
+    pub fn radio_audiopath(&self) -> Option<&str> {
+        match self {
+            Self::PlayStation(media) => radio_audiopath(media),
+            _ => None,
+        }
+    }
+}
+
+/// The Loxone radio audiopath in a station description (`{"audiopath": …}`): what the
+/// audioserver resolves and plays through the speaker's UPnP renderer, as opposed to the
+/// speaker's own station description (StreamUnlimited `mediaRoles`).
+pub fn radio_audiopath(media: &serde_json::Value) -> Option<&str> {
+    media.get("audiopath").and_then(serde_json::Value::as_str)
 }
 
 /// Local control API of one speaker.
@@ -472,8 +483,6 @@ mod tests {
         assert!(connect_backend(SpeakerKind::NaimStream800, "192.168.1.3").is_some());
         assert!(connect_backend(SpeakerKind::KefLegacy, "192.168.1.4").is_some());
         assert!(connect_backend(SpeakerKind::Beo, "192.168.1.5").is_some());
-        assert!(SpeakerKind::KefLegacy.plays_streams());
-        assert!(!SpeakerKind::KefStream800.plays_streams());
     }
 
     #[test]

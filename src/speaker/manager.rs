@@ -30,6 +30,9 @@ pub enum SpeakerEvent {
     },
     /// A discovery pass found these speakers.
     Discovered(Vec<DiscoveredSpeaker>),
+    /// The speaker could not play this Loxone radio audiopath (an HLS stream, a renderer that
+    /// did not start it): the coordinator may play it through Cast instead.
+    RadioFailed { player_id: usize, audiopath: String },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -448,6 +451,15 @@ impl ZoneTask {
         match result {
             Err(e) => {
                 warn!(player_id = self.player_id, ?command, error = %e, "speaker command failed");
+                if let Some(audiopath) = command.radio_audiopath() {
+                    let _ = self
+                        .events
+                        .send(SpeakerEvent::RadioFailed {
+                            player_id: self.player_id,
+                            audiopath: audiopath.to_string(),
+                        })
+                        .await;
+                }
                 false
             }
             // A volume change or seek needs no settle polling (a slider drag would otherwise
@@ -663,6 +675,37 @@ mod tests {
         let sent = fake.commands();
         assert_eq!(sent.last(), Some(&SpeakerCommand::SetVolume(25)));
         assert!(sent.len() <= 2, "{sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_radio_station_the_speaker_cannot_play_is_reported() {
+        let fake = FakeSpeaker::with_status(SpeakerStatus::default());
+        *fake.fail_commands.lock().unwrap() = true;
+        let (tx, mut rx) = mpsc::channel(32);
+        let mut manager = SpeakerManager::with_connector(tx, fake::connector(&fake), fast());
+        manager.sync(&[target(1, "muso")]);
+        next_status(&mut rx).await;
+
+        // A failed pause is not a radio play: nothing to fall back to.
+        manager.command(1, SpeakerCommand::Pause).unwrap();
+        let media = serde_json::json!({ "audiopath": "tunein:station:s1" });
+        manager
+            .command(1, SpeakerCommand::PlayStation(Arc::new(media)))
+            .unwrap();
+        let failed = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                match rx.recv().await.unwrap() {
+                    SpeakerEvent::RadioFailed {
+                        player_id,
+                        audiopath,
+                    } => break (player_id, audiopath),
+                    _ => continue,
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(failed, (1, "tunein:station:s1".to_string()));
     }
 
     #[test]
