@@ -105,8 +105,10 @@ async fn is_ogg_flac_stream(http: &reqwest::Client, url: &str) -> bool {
 /// One control burst: connecting (with retries while another client holds the port) and
 /// its requests.
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(3);
-/// Pause before connecting again while another client (the KEF Control app) holds the port.
-const CONTROL_BUSY_RETRY: Duration = Duration::from_millis(300);
+/// Pause before connecting again while the port is taken: by another client (the KEF Control
+/// app), or by our own previous connection, which the speaker frees about 0.13 s after it is
+/// closed (LSX, 2026-12-05). A longer pause made every volume step wait for it.
+const CONTROL_BUSY_RETRY: Duration = Duration::from_millis(50);
 /// One UPnP request.
 const UPNP_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -1074,6 +1076,28 @@ mod tests {
     }
 
     use std::sync::{Arc, Mutex};
+
+    /// Times volume steps on a real LSX, each followed by a status poll as after a Loxone
+    /// volume press. Writes the level it already has, so nothing is heard:
+    /// `KEF_LEGACY_LIVE=<ip> cargo test live_kef_legacy_volume_timing -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs a real KEF LSX on the LAN"]
+    async fn live_kef_legacy_volume_timing() {
+        let host = std::env::var("KEF_LEGACY_LIVE").expect("KEF_LEGACY_LIVE=<ip>");
+        let backend = KefLegacy::new(&host);
+        let level = backend.status().await.unwrap().volume;
+        let started = Instant::now();
+        for _ in 0..5 {
+            let step = Instant::now();
+            backend.set_volume(level).await.unwrap();
+            backend.status().await.unwrap();
+            println!("step + poll: {:.2}s", step.elapsed().as_secs_f32());
+        }
+        println!(
+            "5 steps: {:.2}s (level {level})",
+            started.elapsed().as_secs_f32()
+        );
+    }
 
     /// Plays on a real LSX (wakes it): `KEF_LEGACY_LIVE=<ip> KEF_LEGACY_STREAM=<url> cargo test
     /// live_kef_legacy -- --ignored --nocapture`. With `KEF_LEGACY_RELAY=http://<host>:7091`

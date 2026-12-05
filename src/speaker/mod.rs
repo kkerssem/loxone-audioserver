@@ -306,6 +306,8 @@ pub(crate) mod fake {
         pub interruptions: Mutex<Vec<&'static str>>,
         /// Music service folders by path, for `browse`.
         pub folders: Mutex<std::collections::HashMap<String, ServiceRows>>,
+        /// How long a volume change takes (a slow speaker such as a KEF LSX).
+        pub volume_delay: Mutex<std::time::Duration>,
     }
 
     impl FakeSpeaker {
@@ -391,6 +393,10 @@ pub(crate) mod fake {
             self.record(SpeakerCommand::Pause)
         }
         async fn set_volume(&self, level: u8) -> Result<()> {
+            let delay = *self.volume_delay.lock().unwrap();
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
             self.record(SpeakerCommand::SetVolume(level))
         }
         async fn power(&self, on: bool) -> Result<()> {
