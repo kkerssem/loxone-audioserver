@@ -351,6 +351,7 @@ mod tests {
                 volume_level: Some(25),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {
@@ -372,6 +373,7 @@ mod tests {
                 volume_level: Some(10),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let state = AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {

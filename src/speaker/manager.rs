@@ -106,6 +106,21 @@ pub struct SpeakerManager {
     timing: PollTiming,
 }
 
+/// 0: on at its last poll; 1: standby or not polled yet; 2: unreachable.
+fn power_rank(zone: &ZoneSpeaker) -> u8 {
+    let last = zone
+        .shared
+        .last
+        .lock()
+        .ok()
+        .and_then(|l| l.as_ref().map(|s| s.power));
+    match last {
+        Some(SpeakerPower::On) => 0,
+        Some(SpeakerPower::Unreachable) => 2,
+        _ => 1,
+    }
+}
+
 impl SpeakerManager {
     pub fn new(events: mpsc::Sender<SpeakerEvent>) -> Self {
         Self::with_connector(events, Arc::new(connect_backend), PollTiming::default())
@@ -240,37 +255,45 @@ impl SpeakerManager {
     }
 
     /// Backend of a bound speaker whose kind matches, for calls not tied to a zone (browsing a
-    /// music service). Speakers not known to be unreachable come first; among those, a
-    /// `preferred` kind, whatever its power (keeps one kind in use while it answers, for
-    /// browsing whose folder ids only that kind understands); then one whose last poll found
-    /// it on; the lowest zone id among equals.
-    pub fn first_backend_preferring(
+    /// music service), with its `speaker_id`. Speakers not known to be unreachable come first;
+    /// among those, a `preferred` kind, whatever its power (keeps one kind in use while it
+    /// answers, for browsing whose folder ids only that kind understands); then one whose
+    /// last poll found it on; the lowest zone id among equals.
+    pub fn first_speaker_preferring(
         &self,
         matches: impl Fn(SpeakerKind) -> bool,
         preferred: impl Fn(SpeakerKind) -> bool,
-    ) -> Option<Arc<dyn SpeakerBackend>> {
-        let rank = |zone: &ZoneSpeaker| {
-            let last = zone
-                .shared
-                .last
-                .lock()
-                .ok()
-                .and_then(|l| l.as_ref().map(|s| s.power));
-            match last {
-                Some(SpeakerPower::On) => 0,
-                Some(SpeakerPower::Unreachable) => 2,
-                _ => 1,
-            }
-        };
+    ) -> Option<(String, Arc<dyn SpeakerBackend>)> {
         self.zones
             .iter()
             .filter(|(_, zone)| matches(zone.target.kind))
             .min_by_key(|(player_id, zone)| {
-                let rank = rank(zone);
-                let reachable = rank < 2;
-                (!reachable, !preferred(zone.target.kind), rank, **player_id)
+                let rank = power_rank(zone);
+                (rank == 2, !preferred(zone.target.kind), rank, **player_id)
             })
-            .map(|(_, zone)| Arc::clone(&zone.backend))
+            .map(|(_, zone)| (zone.target.speaker_id.clone(), Arc::clone(&zone.backend)))
+    }
+
+    /// Backend of the bound speaker `speaker_id`, when its kind matches and it is not known
+    /// to be unreachable.
+    pub fn backend_of_speaker(
+        &self,
+        speaker_id: &str,
+        matches: impl Fn(SpeakerKind) -> bool,
+    ) -> Option<Arc<dyn SpeakerBackend>> {
+        self.zones
+            .values()
+            .filter(|zone| zone.target.speaker_id == speaker_id && matches(zone.target.kind))
+            .find(|zone| power_rank(zone) < 2)
+            .map(|zone| Arc::clone(&zone.backend))
+    }
+
+    /// Speaker API of the bound speaker `speaker_id`, if a zone uses it.
+    pub fn kind_of_speaker(&self, speaker_id: &str) -> Option<SpeakerKind> {
+        self.zones
+            .values()
+            .find(|zone| zone.target.speaker_id == speaker_id)
+            .map(|zone| zone.target.kind)
     }
 
     /// Speaker API of the zone's bound speaker.
@@ -568,15 +591,16 @@ mod tests {
         next_status(&mut rx).await;
 
         let backend = manager
-            .first_backend_preferring(SpeakerKind::browses_qobuz, |_| true)
-            .unwrap();
+            .first_speaker_preferring(SpeakerKind::browses_qobuz, |_| true)
+            .unwrap()
+            .1;
         backend.status().await.unwrap();
         assert!(Arc::ptr_eq(
             &backend,
             &(Arc::clone(&awake) as Arc<dyn SpeakerBackend>)
         ));
         assert!(manager
-            .first_backend_preferring(|_| false, |_| true)
+            .first_speaker_preferring(|_| false, |_| true)
             .is_none());
     }
 
@@ -611,8 +635,9 @@ mod tests {
         let is_naim = |kind| kind == SpeakerKind::NaimStream800;
         let pick = |manager: &SpeakerManager| {
             manager
-                .first_backend_preferring(SpeakerKind::browses_qobuz, is_naim)
+                .first_speaker_preferring(SpeakerKind::browses_qobuz, is_naim)
                 .unwrap()
+                .1
         };
         let same = |a: Arc<dyn SpeakerBackend>, b: &Arc<FakeSpeaker>| {
             Arc::ptr_eq(&a, &(Arc::clone(b) as Arc<dyn SpeakerBackend>))

@@ -49,6 +49,8 @@ th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 label.small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 select, input { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--input); color: var(--text); font: inherit; }
+.qobuz { display: flex; gap: 8px; max-width: 520px; }
+.qobuz select { flex: 1; }
 .manual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--card);
   color: var(--text); font: inherit; cursor: pointer; }
@@ -99,6 +101,13 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
     <h2>Zones</h2>
     <p class="muted">Pick the speaker that plays each Loxone zone, and the Cast device for radio. Changes apply right away.</p>
     <div id="zone-list"></div>
+    <h3>Qobuz browsing</h3>
+    <p class="muted">The speaker the Qobuz menus and search in the Loxone App come from. Each zone still plays Qobuz on its own speaker.</p>
+    <div class="qobuz">
+      <select id="qobuz-speaker"></select>
+      <button id="qobuz-save" class="primary" disabled>Save</button>
+    </div>
+    <div class="msg" id="qobuz-msg"></div>
   </section>
 
   <section id="network" class="card hidden">
@@ -191,6 +200,7 @@ function render(s) {
     ? el("ul", { className: "problems" }, ...problems.map(p => el("li", { textContent: p })))
     : el("span", { className: "allgood", textContent: "None: every zone has what it needs." }));
   if (dirty.size === 0) renderZones();
+  if (!qobuzDirty) renderQobuz();
   renderDevices();
 }
 setInterval(() => {
@@ -211,6 +221,37 @@ function speakers(withManual = false) {
   return all.filter(sp => !seen.has(sp.id) && seen.add(sp.id));
 }
 const kindLabel = k => (KINDS.find(x => x[0] === k) || [k, k])[1];
+
+// The speakers that can browse Qobuz: those zones use that are a Naim or a KEF W2.
+let qobuzDirty = false;
+function renderQobuz() {
+  const sel = $("qobuz-speaker"), d = status.diagnosis, now = d.qobuz_browsing;
+  const can = speakers(true).filter(s => s.kind === "naim_stream800" || s.kind === "kef_stream800");
+  const auto = "Automatic" + (now && now.how !== "chosen" ? " (now " + now.speaker + ")" : "");
+  sel.replaceChildren(el("option", { value: "", textContent: auto }),
+    ...can.map(s => el("option", { value: s.id, textContent: (s.name || s.host) + " · " + kindLabel(s.kind) + " (zone " + s.zone + ")" })));
+  const chosen = status.qobuz_browse_speaker || "";
+  if (chosen && !can.some(s => s.id === chosen))
+    sel.append(el("option", { value: chosen, textContent: chosen + " (not used by a zone)" }));
+  sel.value = chosen;
+  const m = $("qobuz-msg");
+  if (!can.length) { m.className = "msg"; m.textContent = "No zone has a Naim or KEF speaker that can browse Qobuz."; }
+  else if (now && now.how.startsWith("automatic (")) { m.className = "msg err"; m.textContent = "The chosen speaker does not answer: browsing through " + now.speaker + "."; }
+  else if (now) { m.className = "msg"; m.textContent = "Browsing through " + now.speaker + "."; }
+  else { m.className = "msg"; m.textContent = ""; }
+  $("qobuz-save").disabled = true;
+}
+$("qobuz-speaker").addEventListener("input", () => { qobuzDirty = true; $("qobuz-save").disabled = false; });
+$("qobuz-save").onclick = async () => {
+  $("qobuz-save").disabled = true;
+  try {
+    const s = await send("qobuz-browse-speaker", "PUT", { speaker_id: $("qobuz-speaker").value });
+    qobuzDirty = false; render(s);
+    const m = $("qobuz-msg");
+    if (!m.className.includes("err")) m.className = "msg ok";
+    m.textContent = "Saved. " + m.textContent;
+  } catch (e) { $("qobuz-save").disabled = false; const m = $("qobuz-msg"); m.className = "msg err"; m.textContent = e.message; }
+};
 
 function renderZones() {
   const d = status.diagnosis, list = $("zone-list");

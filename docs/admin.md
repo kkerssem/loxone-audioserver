@@ -13,7 +13,7 @@ Code: [`src/admin/`](../src/admin/) (router, handlers, embedded [`page.html`](..
 | Tab | Shows / does |
 |-----|--------------|
 | **General** | Name, serial, version (and commit), uptime, hostname, address, Miniserver serial and whether it is paired, when the Miniserver last sent its configuration (this run), whether the page has a login, and the same problem list as the App's Diagnosis |
-| **Zones** | Per Loxone zone: what plays, a **speaker** list (discovered speakers, those not used by a zone first; or a manual address and type for a speaker mDNS cannot see), and a **Cast device** list for radio. **Save** applies it at once: the speaker poll is rebound, and Cast radio playing on a device the zone no longer uses is stopped |
+| **Zones** | Per Loxone zone: what plays, a **speaker** list (discovered speakers, those not used by a zone first; or a manual address and type for a speaker mDNS cannot see), and a **Cast device** list for radio. **Save** applies it at once: the speaker poll is rebound, and Cast radio playing on a device the zone no longer uses is stopped. Below the zones, **Qobuz browsing** picks the speaker the Loxone App's Qobuz menus and search come from: Automatic, or a Naim or KEF W2 speaker a zone uses |
 | **Network** | Interface, MAC, link, IP address, subnet mask, gateway and DNS as the audioserver sees them (from `/proc` and `/sys` on Linux; empty elsewhere), the ports in use, and every speaker and Cast device found with its address and zone. Read-only: the IP setup belongs to the router or container host |
 | **Actions** | Search for speakers and Cast devices; check for updates; show or download the last 2000 log lines; restart; unpair; factory reset |
 
@@ -32,8 +32,9 @@ JSON over HTTP, relative to the page (`/` or `/admin/`). Every change goes throu
 
 | Route | Purpose |
 |-------|---------|
-| `GET api/status` | `audioserver`, `miniserver`, `bindings` (per zone: `speaker_id`, `speaker_host`, `speaker_kind`, `cast_device_id`) and `diagnosis` (the `audio/cfg/diagnosis` report) |
+| `GET api/status` | `audioserver`, `miniserver`, `bindings` (per zone: `speaker_id`, `speaker_host`, `speaker_kind`, `cast_device_id`), `qobuz_browse_speaker` (the setting) and `diagnosis` (the `audio/cfg/diagnosis` report) |
 | `PUT api/zones/{player_id}` | Body: the four binding fields; an empty value clears it. `400` with a reason for an unknown zone, an unknown speaker type, or an address without a type. Answers with the new status |
+| `PUT api/qobuz-browse-speaker` | Body `{"speaker_id": "<id>"}`; empty for automatic. `400` for a speaker no zone uses or one that cannot browse Qobuz. Answers with the new status |
 | `POST api/rescan` | Browse speakers and Cast devices (about 3 s); answers with the new status |
 | `GET api/network` | Interface, address and ports |
 | `GET api/update` | `state`: `up_to_date`, `available` or `unknown` |

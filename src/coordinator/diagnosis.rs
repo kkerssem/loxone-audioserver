@@ -7,6 +7,8 @@
 
 use std::collections::HashMap;
 
+use super::qobuz::BrowseChoice;
+
 use serde::Serialize;
 
 use crate::{
@@ -26,10 +28,21 @@ pub(crate) struct DiagnosisReport {
     /// Everything below that needs attention, one line each; empty when all is well.
     problems: Vec<String>,
     zones: Vec<ZoneReport>,
+    /// The speaker the Qobuz service is browsed through; absent when none can.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    qobuz_browsing: Option<QobuzBrowsing>,
     /// Speakers found on the network that no zone controls.
     unbound_speakers: Vec<SpeakerReport>,
     /// Cast devices found by the last browse.
     cast_devices: Vec<CastDeviceReport>,
+}
+
+#[derive(Debug, Serialize)]
+struct QobuzBrowsing {
+    speaker: String,
+    id: String,
+    /// `chosen`, `automatic`, or `automatic (chosen speaker unavailable)`.
+    how: &'static str,
 }
 
 #[derive(Debug, Serialize)]
@@ -251,7 +264,7 @@ pub(crate) fn gather(
             (id, live)
         })
         .collect();
-    diagnosis_report(&DiagnosisInput {
+    let mut report = diagnosis_report(&DiagnosisInput {
         serial,
         loxone_config,
         loxone_zones,
@@ -259,7 +272,33 @@ pub(crate) fn gather(
         discovered,
         cast_devices: &known_cast_devices(),
         live: &live,
-    })
+    });
+    let chosen = config.qobuz_browse_speaker.as_deref();
+    let name_of = |id: &str| {
+        discovered
+            .iter()
+            .find(|s| s.id == id)
+            .map(|s| s.name.clone())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| id.to_string())
+    };
+    let browsing = super::qobuz::browse_speaker(speakers, chosen);
+    if let (Some(id), Some((_, _, BrowseChoice::ChosenUnavailable))) = (chosen, &browsing) {
+        report.problems.push(format!(
+            "qobuz: the chosen browse speaker {} is not used by a zone or does not answer; browsing through another",
+            name_of(id)
+        ));
+    }
+    report.qobuz_browsing = browsing.map(|(id, _, how)| QobuzBrowsing {
+        speaker: name_of(&id),
+        id,
+        how: match how {
+            BrowseChoice::Chosen => "chosen",
+            BrowseChoice::Automatic => "automatic",
+            BrowseChoice::ChosenUnavailable => "automatic (chosen speaker unavailable)",
+        },
+    });
+    report
 }
 
 /// Build the report (pure; [`gather`] collects the [`DiagnosisInput`]).
@@ -361,6 +400,7 @@ pub(crate) fn diagnosis_report(input: &DiagnosisInput) -> DiagnosisReport {
             },
         },
         problems,
+        qobuz_browsing: None,
         zones,
         unbound_speakers,
         cast_devices,
@@ -410,6 +450,7 @@ mod tests {
         living.cast_device_id = Some("c1".into());
         let config = ZoneConfig {
             players: vec![living],
+            ..Default::default()
         };
         let discovered = [speaker("muso", "Mu-so", SpeakerKind::NaimStream800)];
         let casts = [cast("c1", "Mu-so")];
@@ -467,6 +508,7 @@ mod tests {
         down.speaker_id = Some("kef".into());
         let config = ZoneConfig {
             players: vec![player(1, "Living"), missing, manual, down],
+            ..Default::default()
         };
         let discovered = [
             speaker("muso", "Mu-so", SpeakerKind::NaimStream800),
@@ -536,7 +578,10 @@ mod tests {
         old.speaker_host = Some("10.0.0.5".into());
         old.speaker_kind = Some("kef_legacy".into());
         old.cast_device_id = Some("c1".into());
-        let config = ZoneConfig { players: vec![old] };
+        let config = ZoneConfig {
+            players: vec![old],
+            ..Default::default()
+        };
         let live = HashMap::from([(
             1,
             ZoneLive {

@@ -214,6 +214,7 @@ mod tests {
     fn validate_detects_uuid_mismatch() {
         let config = ZoneConfig {
             players: vec![mapping(2, Some("old-uuid"))],
+            ..Default::default()
         };
         let issues = validate_mappings(&config, &[zone(2, "new-uuid")]);
         assert!(issues
@@ -225,6 +226,7 @@ mod tests {
     fn apply_loxone_snapshots_updates_uuid_and_adds_rows() {
         let mut config = ZoneConfig {
             players: vec![mapping(1, None)],
+            ..Default::default()
         };
         assert!(apply_loxone_snapshots(
             &mut config,
@@ -247,6 +249,7 @@ mod tests {
             AudioserverConfigFile {
                 audioserver: ZoneConfig {
                     players: vec![mapping(1, Some("a")), mapping(2, Some("b"))],
+                    ..Default::default()
                 },
                 ..Default::default()
             },
@@ -286,6 +289,7 @@ mod tests {
     fn prune_keeps_zone_still_in_loxone_list() {
         let mut config = ZoneConfig {
             players: vec![mapping(3, Some("lox-3"))],
+            ..Default::default()
         };
         config.players[0].room_favorites.push(RoomFavItem {
             id: 1,
@@ -322,6 +326,7 @@ mod tests {
         b.cast_device_id = Some(cast_id.to_uppercase());
         let config = ZoneConfig {
             players: vec![a, b],
+            ..Default::default()
         };
         let issues = validate_mappings(&config, &[zone(1, "a"), zone(2, "b")]);
         assert_eq!(
@@ -337,6 +342,7 @@ mod tests {
     fn validate_unknown_player_id_and_missing_uuid() {
         let config = ZoneConfig {
             players: vec![mapping(99, Some("u")), mapping(1, None)],
+            ..Default::default()
         };
         let issues = validate_mappings(&config, &[zone(1, "lox-1")]);
         assert!(issues

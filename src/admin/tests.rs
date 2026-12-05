@@ -194,6 +194,31 @@ async fn a_zone_change_goes_to_the_coordinator() {
 }
 
 #[tokio::test]
+async fn the_qobuz_browse_speaker_goes_to_the_coordinator() {
+    let (seen_tx, seen_rx) = oneshot::channel();
+    let base = with_fake_coordinator(Settings::default(), move |command| {
+        if let IoCommand::SetQobuzBrowseSpeaker { speaker_id, reply } = command {
+            let _ = seen_tx.send(speaker_id);
+            let _ = reply.send(Err("speaker lsx is not used by a zone".into()));
+        }
+    })
+    .await;
+    let response = reqwest::Client::new()
+        .put(format!("{base}/api/qobuz-browse-speaker"))
+        .json(&json!({"speaker_id": "lsx"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert!(response
+        .text()
+        .await
+        .unwrap()
+        .contains("not used by a zone"));
+    assert_eq!(seen_rx.await.unwrap().as_deref(), Some("lsx"));
+}
+
+#[tokio::test]
 async fn actions_need_a_confirmation() {
     let base = with_fake_coordinator(Settings::default(), |_| {}).await;
     let client = reqwest::Client::new();

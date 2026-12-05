@@ -82,6 +82,34 @@ pub(crate) async fn set_zone_binding(
     Ok(())
 }
 
+/// Choose the speaker Qobuz is browsed through (`None`: automatic) and save it. Only a speaker
+/// that a zone uses and that can browse Qobuz can be chosen.
+pub(crate) fn set_qobuz_browse_speaker(
+    speakers: &SpeakerManager,
+    speaker_id: Option<String>,
+) -> Result<(), String> {
+    let speaker_id = speaker_id
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty());
+    if let Some(id) = &speaker_id {
+        match speakers.kind_of_speaker(id) {
+            Some(kind) if kind.browses_qobuz() => {}
+            Some(kind) => return Err(format!("a {} speaker cannot browse Qobuz", kind.as_str())),
+            None => return Err(format!("speaker {id} is not used by a zone")),
+        }
+    }
+    ZoneConfig::update(|cfg| {
+        cfg.qobuz_browse_speaker = speaker_id.clone();
+        Ok(())
+    })
+    .map_err(|e| e.to_string())?;
+    info!(
+        speaker_id = speaker_id.as_deref().unwrap_or("automatic"),
+        "qobuz browse speaker changed"
+    );
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +120,50 @@ mod tests {
             uuid: "u6".into(),
             name: "Study".into(),
         }]
+    }
+
+    #[tokio::test]
+    async fn only_a_bound_speaker_that_browses_qobuz_can_be_chosen() {
+        use crate::speaker::{
+            binding::ZoneSpeakerTarget,
+            fake::{self, FakeSpeaker},
+            SpeakerStatus,
+        };
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        let fake_speaker = FakeSpeaker::with_status(SpeakerStatus::default());
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let mut speakers = SpeakerManager::with_connector(
+            tx,
+            fake::connector(&fake_speaker),
+            crate::speaker::manager::PollTiming::default(),
+        );
+        let target = |player_id, id: &str, kind| ZoneSpeakerTarget {
+            player_id,
+            speaker_id: id.into(),
+            kind,
+            host: id.into(),
+        };
+        speakers.sync(&[
+            target(1, "kef", SpeakerKind::KefStream800),
+            target(6, "lsx", SpeakerKind::KefLegacy),
+        ]);
+
+        set_qobuz_browse_speaker(&speakers, Some(" kef ".into())).unwrap();
+        assert_eq!(
+            ZoneConfig::get().qobuz_browse_speaker.as_deref(),
+            Some("kef")
+        );
+        let err = set_qobuz_browse_speaker(&speakers, Some("lsx".into())).unwrap_err();
+        assert!(err.contains("kef_legacy"), "{err}");
+        let err = set_qobuz_browse_speaker(&speakers, Some("other".into())).unwrap_err();
+        assert!(err.contains("not used by a zone"), "{err}");
+        assert_eq!(
+            ZoneConfig::get().qobuz_browse_speaker.as_deref(),
+            Some("kef"),
+            "a refused choice changes nothing"
+        );
+        set_qobuz_browse_speaker(&speakers, Some(String::new())).unwrap();
+        assert_eq!(ZoneConfig::get().qobuz_browse_speaker, None);
     }
 
     #[test]

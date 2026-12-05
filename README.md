@@ -89,7 +89,7 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 
 ### Qobuz in the Loxone App
 
-When a Naim Mu-so (2nd gen) or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) that is logged into Qobuz in its own app is bound to a zone, the Loxone App shows a **Qobuz** music service. There is nothing to log into in the audioserver: browsing goes through that speaker's own Qobuz login, through a Naim when one answers, else through a KEF.
+When a Naim Mu-so (2nd gen) or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) that is logged into Qobuz in its own app is bound to a zone, the Loxone App shows a **Qobuz** music service. There is nothing to log into in the audioserver: browsing goes through that speaker's own Qobuz login, through a Naim when one answers, else through a KEF. To always browse through one speaker, pick it under **Qobuz browsing** on the admin page's Zones tab (`qobuz_browse_speaker` in `audioserver-config.json`); if it does not answer, the automatic choice takes over.
 
 - **Browse:** Your Library (playlists, liked songs, albums, artists), new releases and featured playlists.
 - **Play:** an album, playlist or artist plays from the start on the zone's own speaker; a track on its own plays alone. A track tapped inside an album or playlist plays that album or playlist from the start: the speaker cannot start one at a given track.

@@ -166,6 +166,7 @@ mod tests {
                 cast_device_id: Some("06e536d3150a09d951bcb8635b0e72dc".into()),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {
@@ -244,6 +245,7 @@ mod tests {
                 cast_device_id: Some("6b87c09a06930d30c0411a68d1434644".into()),
                 ..Default::default()
             }],
+            ..Default::default()
         };
         let id = AudioserverConfigFile::with_test_cache(
             AudioserverConfigFile {

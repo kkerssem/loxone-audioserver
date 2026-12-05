@@ -189,7 +189,10 @@ mod tests {
 
     fn audioserver_file_with_players(players: Vec<PlayerMapping>) -> AudioserverConfigFile {
         AudioserverConfigFile {
-            audioserver: ZoneConfigBody { players },
+            audioserver: ZoneConfigBody {
+                players,
+                ..Default::default()
+            },
             ..Default::default()
         }
     }
