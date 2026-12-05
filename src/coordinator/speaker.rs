@@ -923,9 +923,18 @@ mod tests {
         assert_eq!(item.title, "Hey Jude");
         assert!(!item.is_station());
         assert_eq!(item.media["path"], "qobuz:/track?id=T1");
+        // A KEF reports the track under its airable service; it is kept as the same item,
+        // which the KEF finds under airable again when it is replayed.
+        let kef_track = SpeakerStatus {
+            track_path: "airable:https://1000000000.airable.io/id/qobuz/track/T1".into(),
+            ..playing_status()
+        };
+        let item = last_played_from(&kef_track, SpeakerKind::KefStream800).unwrap();
+        assert_eq!(item.audiopath, "qobuz:track:T1");
+        assert_eq!(item.media["path"], "qobuz:/track?id=T1");
         assert!(
-            last_played_from(&track, SpeakerKind::KefStream800).is_none(),
-            "KEF does not play Qobuz items"
+            last_played_from(&track, SpeakerKind::KefLegacy).is_none(),
+            "a KEF LSX does not play Qobuz items"
         );
 
         // Only what plays: paused, stopped, standby and plain tracks are not kept.

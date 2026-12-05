@@ -51,10 +51,17 @@ impl std::str::FromStr for SpeakerKind {
 }
 
 impl SpeakerKind {
-    /// Whether the speaker can browse and play Qobuz from its own login (`getRows qobuz:`).
-    /// Checked on a Naim Mu-so Qb 2; KEF not yet.
-    pub fn plays_qobuz(self) -> bool {
+    /// Whether Qobuz can be browsed through the speaker's own login with the `qobuz:/…`
+    /// folders the audioserver uses (`getRows qobuz:`; Naim Mu-so Qb 2). A KEF has no such
+    /// folders: its Qobuz is under airable.
+    pub fn browses_qobuz(self) -> bool {
         matches!(self, Self::NaimStream800)
+    }
+
+    /// Whether the speaker plays Qobuz items from its own login: a Naim from `qobuz:/…`, a KEF
+    /// from the same item under its airable service (LS60, 2026-12-05).
+    pub fn plays_qobuz(self) -> bool {
+        matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
     /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`).

@@ -138,10 +138,66 @@ pub fn item_kind(id: &str) -> Option<&'static str> {
 }
 
 /// Audiopath of the track that plays, from the speaker's `trackRoles.path`
-/// (`qobuz:/track?id=X` → `qobuz:track:X`).
+/// (`qobuz:/track?id=X` on a Naim, `airable:https://….airable.io/id/qobuz/track/X` on a KEF
+/// → `qobuz:track:X`).
 pub fn track_audiopath(track_path: &str) -> Option<String> {
-    let id = loxone_id(track_path);
+    let id = airable_item(track_path)
+        .map(|(kind, item)| format!("qobuz:{kind}:{item}"))
+        .unwrap_or_else(|| loxone_id(track_path));
     (item_kind(&id) == Some("track")).then_some(id)
+}
+
+/// Marker of a Qobuz item in a KEF's airable paths: `<base>/id/qobuz/<kind>/<id>`.
+const AIRABLE_ITEM: &str = "/id/qobuz/";
+
+/// Kind and id of a Qobuz item in a KEF airable path.
+fn airable_item(path: &str) -> Option<(&'static str, &str)> {
+    let rest = path.strip_prefix("airable:")?.split_once(AIRABLE_ITEM)?.1;
+    let (kind, item) = rest.split_once('/')?;
+    let kind = ITEM_KINDS.into_iter().find(|k| *k == kind)?;
+    (!item.is_empty() && !item.contains(['/', '?', '&'])).then_some((kind, item))
+}
+
+/// The base of a KEF's airable paths, from the `Qobuz` row of its `airable:` folder
+/// (`airable:https://<n>.airable.io/qobuz` → `airable:https://<n>.airable.io`).
+pub fn airable_base(qobuz_folder: &str) -> Option<String> {
+    let base = qobuz_folder
+        .strip_prefix("airable:")?
+        .strip_suffix("/qobuz")?;
+    base.starts_with("https://")
+        .then(|| format!("airable:{base}"))
+}
+
+/// A Naim Qobuz description ([`media_for`], or a room favorite saved from a Naim) as a KEF
+/// plays it: the same item under its airable service at `base` ([`airable_base`]). An album,
+/// playlist or artist plays from its path alone; a track carries the airable fields the KEF
+/// lists with it (LS60, 2026-12-05). `None` when `media` is not a Qobuz item.
+pub fn kef_media(media: &Value, base: &str) -> Option<Value> {
+    let id = loxone_id(media.get("path")?.as_str()?);
+    let (kind, item) = id.strip_prefix("qobuz:")?.split_once(':')?;
+    let kind = ITEM_KINDS.into_iter().find(|k| *k == kind)?;
+    let url = base.strip_prefix("airable:")?;
+    let path = format!("{base}{AIRABLE_ITEM}{kind}/{item}");
+    if kind != "track" {
+        return Some(json!({ "type": "container", "path": path, "containerPlayable": true }));
+    }
+    let mut meta = media
+        .pointer("/mediaData/metaData")
+        .cloned()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    meta["serviceID"] = json!("qobuz");
+    meta["prePlayPath"] = json!(format!(
+        r"airable:preplay\?serviceType\=qobuz&dataType\=track&objectId\={item}"
+    ));
+    meta["contentPlayContextPath"] = json!(format!(
+        "airable:playContext:{url}{AIRABLE_ITEM}track/{item}"
+    ));
+    meta["playbackStateChangePath"] = json!("airable:statechange");
+    let mut out = media.clone();
+    out["path"] = json!(path);
+    out["mediaData"] = json!({ "metaData": meta });
+    Some(out)
 }
 
 /// What an item shows: for a track, what its `mediaRoles` carries while it plays (the speaker
@@ -798,5 +854,86 @@ mod tests {
         assert_eq!(entry["uid"], "spotify/qobuz");
         assert_eq!(entry["fake"], true);
         assert!(entry.get("email").is_none());
+    }
+
+    const BASE: &str = "airable:https://1000000000.airable.io";
+
+    #[test]
+    fn the_airable_base_comes_from_the_qobuz_row() {
+        assert_eq!(
+            airable_base("airable:https://1000000000.airable.io/qobuz").as_deref(),
+            Some(BASE)
+        );
+        assert_eq!(
+            airable_base("airable:https://1000000000.airable.io/tidal"),
+            None
+        );
+        assert_eq!(airable_base("qobuz:/user/playlists/"), None);
+    }
+
+    #[test]
+    fn containers_play_on_a_kef_from_their_airable_path() {
+        for (naim, kef) in [
+            ("qobuz:/album?id=0060254746417", "album/0060254746417"),
+            ("qobuz:/playlist?id=64085840", "playlist/64085840"),
+            ("qobuz:/artist?id=2489921", "artist/2489921"),
+        ] {
+            let media = media_for(&loxone_id(naim), None).unwrap();
+            assert_eq!(
+                kef_media(&media, BASE).unwrap(),
+                json!({"type": "container", "containerPlayable": true,
+                       "path": format!("{BASE}/id/qobuz/{kef}")})
+            );
+        }
+    }
+
+    #[test]
+    fn a_track_plays_on_a_kef_with_the_airable_fields() {
+        let info = ItemInfo {
+            title: "Beware Of Darkness".into(),
+            artist: "George Harrison".into(),
+            album: "All Things Must Pass".into(),
+            cover_url: String::new(),
+        };
+        let media = media_for("qobuz:track:19301399", Some(&info)).unwrap();
+        let kef = kef_media(&media, BASE).unwrap();
+        assert_eq!(kef["type"], "audio");
+        assert_eq!(kef["title"], "Beware Of Darkness");
+        assert_eq!(kef["path"], format!("{BASE}/id/qobuz/track/19301399"));
+        let meta = &kef["mediaData"]["metaData"];
+        assert_eq!(meta["artist"], "George Harrison");
+        assert_eq!(meta["serviceID"], "qobuz");
+        assert_eq!(
+            meta["prePlayPath"],
+            r"airable:preplay\?serviceType\=qobuz&dataType\=track&objectId\=19301399"
+        );
+        assert_eq!(
+            meta["contentPlayContextPath"],
+            "airable:playContext:https://1000000000.airable.io/id/qobuz/track/19301399"
+        );
+        assert_eq!(meta["playbackStateChangePath"], "airable:statechange");
+    }
+
+    #[test]
+    fn only_qobuz_items_map_to_a_kef() {
+        assert_eq!(kef_media(&json!({"path": "airable:x"}), BASE), None);
+        assert_eq!(kef_media(&json!({"type": "audio"}), BASE), None);
+    }
+
+    #[test]
+    fn a_kef_qobuz_track_reads_as_its_audiopath() {
+        assert_eq!(
+            track_audiopath(&format!("{BASE}/id/qobuz/track/19301399")).as_deref(),
+            Some("qobuz:track:19301399")
+        );
+        assert_eq!(track_audiopath(&format!("{BASE}/id/qobuz/album/1")), None);
+        assert_eq!(
+            track_audiopath("airable:https://x.airable.io/airable/radios"),
+            None
+        );
+        assert_eq!(
+            track_audiopath("qobuz:/track?id=7").as_deref(),
+            Some("qobuz:track:7")
+        );
     }
 }

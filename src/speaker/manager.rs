@@ -560,7 +560,7 @@ mod tests {
         next_status(&mut rx).await;
         next_status(&mut rx).await;
 
-        let backend = manager.first_backend(SpeakerKind::plays_qobuz).unwrap();
+        let backend = manager.first_backend(SpeakerKind::browses_qobuz).unwrap();
         backend.status().await.unwrap();
         assert!(Arc::ptr_eq(
             &backend,
