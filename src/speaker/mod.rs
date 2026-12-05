@@ -8,6 +8,7 @@
 pub mod beo;
 pub mod binding;
 pub mod discovery;
+pub mod kef_legacy;
 pub mod manager;
 pub mod map;
 pub mod stream800;
@@ -59,6 +60,12 @@ impl SpeakerKind {
     /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`).
     pub fn can_skip(self) -> bool {
         matches!(self, Self::NaimStream800)
+    }
+
+    /// Whether the speaker plays Loxone radio stations (TuneIn, custom, a URL) itself, from
+    /// their audiopath (`PlayStation({"audiopath": …})`), instead of through Google Cast.
+    pub fn plays_streams(self) -> bool {
+        matches!(self, Self::KefLegacy)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -249,13 +256,13 @@ pub trait SpeakerBackend: Send + Sync {
 }
 
 /// Build the backend for a speaker kind at `host`, or `None` when that kind has no
-/// implementation yet (first-generation KEF follows separately).
+/// implementation.
 pub fn connect_backend(kind: SpeakerKind, host: &str) -> Option<Arc<dyn SpeakerBackend>> {
     use stream800::{Stream800, Vendor};
     match kind {
         SpeakerKind::KefStream800 => Some(Arc::new(Stream800::new(host, Vendor::Kef))),
         SpeakerKind::NaimStream800 => Some(Arc::new(Stream800::new(host, Vendor::Naim))),
-        SpeakerKind::KefLegacy => None,
+        SpeakerKind::KefLegacy => Some(Arc::new(kef_legacy::KefLegacy::new(host))),
         SpeakerKind::Beo => Some(Arc::new(beo::Beo::new(host))),
     }
 }
@@ -447,10 +454,13 @@ mod tests {
     }
 
     #[test]
-    fn stream800_kinds_have_a_backend_legacy_not_yet() {
+    fn every_kind_has_a_backend() {
         assert!(connect_backend(SpeakerKind::KefStream800, "192.168.1.2").is_some());
         assert!(connect_backend(SpeakerKind::NaimStream800, "192.168.1.3").is_some());
-        assert!(connect_backend(SpeakerKind::KefLegacy, "192.168.1.4").is_none());
+        assert!(connect_backend(SpeakerKind::KefLegacy, "192.168.1.4").is_some());
+        assert!(connect_backend(SpeakerKind::Beo, "192.168.1.5").is_some());
+        assert!(SpeakerKind::KefLegacy.plays_streams());
+        assert!(!SpeakerKind::KefStream800.plays_streams());
     }
 
     #[test]

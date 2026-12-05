@@ -985,7 +985,7 @@ Example:
         "cast_device": { "id": "…", "name": "Mu-so", "found": true },
         "playing": "playing from qobuz: Song - Artist"
       },
-      { "zone": 2, "name": "Kitchen", "speaker": "not bound", "cast_device": "none (radio and voice messages need cast_device_id)", "playing": "nothing" }
+      { "zone": 2, "name": "Kitchen", "speaker": "not bound", "cast_device": "none (voice messages need cast_device_id; radio too, unless the speaker plays it, as a KEF LSX does)", "playing": "nothing" }
     ],
     "unbound_speakers": [ { "name": "LS60", "kind": "kef_stream800", "id": "…", "host": "10.0.0.21" } ],
     "cast_devices": [ { "name": "Mu-so", "id": "…", "host": "10.0.0.20", "zone": 1 } ]
