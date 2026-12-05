@@ -29,6 +29,7 @@ use crate::player_state::Mode;
 
 use super::manager::VOLUME_SETTLE;
 use super::{SpeakerBackend, SpeakerPower, SpeakerStatus};
+use crate::upnp::stream::{RelayPolicy, RelayProfile, UpnpRadio, RADIO_PLAY_TIMEOUT};
 
 /// BeoNetRemote API port.
 pub const BEO_PORT: u16 = 8080;
@@ -42,6 +43,8 @@ const PATH_ACTIVE_SOURCES: &str = "/BeoZone/Zone/ActiveSources";
 
 /// Command timeout: the speaker's server can stall for ~8 s and still apply the request.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(12);
+/// How long a woken speaker may refuse a play before it is taken not to start.
+const WAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Pause before reconnecting the notification feed after it ended or failed.
 const FEED_RETRY: Duration = Duration::from_secs(3);
 /// The feed counts as down (speaker unreachable) when it has not connected for this long.
@@ -388,6 +391,11 @@ pub struct Beo {
     interrupted: Mutex<Option<String>>,
     /// Last speaker level sent and when; the feed reports it a moment later.
     sent_level: Mutex<Option<SentLevel>>,
+    /// Loxone radio (TuneIn, custom streams) played through the speaker's UPnP renderer, with
+    /// the content types it accepts (`/cors-proxy/stream/beo`).
+    radio: UpnpRadio,
+    /// Audiopath of our UPnP radio when a voice message took the speaker over.
+    interrupted_radio: Mutex<Option<String>>,
 }
 
 /// What to step from: the speaker level just sent and the Loxone level it was asked for, while
@@ -414,6 +422,9 @@ impl Beo {
     }
 
     fn with_base(base: String) -> Self {
+        let host = crate::upnp::ssdp::url_host(&base)
+            .unwrap_or_default()
+            .to_string();
         let http = reqwest::Client::builder()
             .timeout(COMMAND_TIMEOUT)
             .build()
@@ -426,6 +437,8 @@ impl Beo {
             command_lock: tokio::sync::Mutex::new(()),
             interrupted: Mutex::new(None),
             sent_level: Mutex::new(None),
+            radio: UpnpRadio::new(&host, RelayPolicy::Always(RelayProfile::Beo)),
+            interrupted_radio: Mutex::new(None),
         }
     }
 
@@ -580,21 +593,46 @@ impl SpeakerBackend for Beo {
             }
             .to_status());
         }
-        Ok(state.to_status())
+        let mut status = state.to_status();
+        // The renderer plays as source `dlna:<jid>` ("Music stream").
+        self.radio.present(&mut status, state.source() == "dlna");
+        Ok(status)
     }
 
     /// A press is two requests that may each stall up to [`COMMAND_TIMEOUT`]; cancelling
     /// earlier would drop the `Release` while the speaker still applies the press.
+    /// A radio play takes longer still (see [`RADIO_PLAY_TIMEOUT`]).
     fn command_timeout(&self) -> Option<Duration> {
-        Some(COMMAND_TIMEOUT * 2 + Duration::from_secs(1))
+        Some((COMMAND_TIMEOUT * 2 + Duration::from_secs(1)).max(RADIO_PLAY_TIMEOUT))
     }
 
     async fn play(&self) -> Result<()> {
+        if self.radio.played().is_some() {
+            return self.radio.resume().await;
+        }
         self.press("Play").await
     }
 
     async fn pause(&self) -> Result<()> {
+        if self.radio.played().is_some() {
+            return self.radio.stop().await;
+        }
         self.press("Pause").await
+    }
+
+    /// A Loxone radio station (`{"audiopath": …}`), played through the speaker's renderer
+    /// after waking it.
+    async fn play_station(&self, media: &Value) -> Result<()> {
+        let Some(audiopath) = super::radio_audiopath(media) else {
+            bail!("this speaker cannot play a station description");
+        };
+        let woke = self.read_standby().await.unwrap_or(false);
+        if woke {
+            self.power(true).await?;
+        }
+        self.radio
+            .play_audiopath(audiopath, woke, WAKE_TIMEOUT)
+            .await
     }
 
     /// Set the level (scaled to the speaker's range) and, for a non-zero level on a muted
@@ -652,12 +690,20 @@ impl SpeakerBackend for Beo {
         .await?;
         if !on {
             *self.interrupted.lock().expect("interrupted lock") = None;
+            self.radio.forget();
         }
         Ok(())
     }
 
     /// Keep the source that plays now. A Cast stream is not kept: only its sender can start it.
     async fn interrupt(&self) -> Result<bool> {
+        let radio = self.radio.played().map(|played| played.audiopath);
+        let ours = radio.is_some();
+        *self.interrupted_radio.lock().expect("interrupted lock") = radio;
+        if ours {
+            *self.interrupted.lock().expect("interrupted lock") = None;
+            return Ok(true);
+        }
         let state = self.state();
         let keep = (state.mode == Some(Mode::Play) && RESUMABLE_SOURCES.contains(&state.source()))
             .then(|| state.source_id.clone());
@@ -668,6 +714,17 @@ impl SpeakerBackend for Beo {
 
     /// Select the kept source again and press play.
     async fn resume_interrupted(&self) -> Result<bool> {
+        let radio = self
+            .interrupted_radio
+            .lock()
+            .expect("interrupted lock")
+            .take();
+        if let Some(audiopath) = radio {
+            self.radio
+                .play_audiopath(&audiopath, false, Duration::ZERO)
+                .await?;
+            return Ok(true);
+        }
         let Some(source_id) = self.interrupted.lock().expect("interrupted lock").take() else {
             return Ok(false);
         };
@@ -695,6 +752,9 @@ mod tests {
             "standby" => {
                 include_str!("../../tests/fixtures/speakers/beoplay_m3_notify_standby_wake.jsonl")
             }
+            "dlna" => {
+                include_str!("../../tests/fixtures/speakers/beo_notifications_dlna_playing.txt")
+            }
             other => panic!("unknown fixture {other}"),
         };
         let mut buffer = text.as_bytes().to_vec();
@@ -707,6 +767,17 @@ mod tests {
             apply_notification(&mut state, object);
         }
         state
+    }
+
+    /// The renderer plays as source `dlna:…` with the DIDL title we sent (2026-12-05), which is
+    /// how [`UpnpRadio::present`] recognises our stream.
+    #[test]
+    fn a_stream_on_the_renderer_reads_as_dlna_with_our_title() {
+        let state = state_after(&fixture("dlna"));
+        assert_eq!(state.source(), "dlna");
+        assert_eq!(state.title, "Phase0 Test Station");
+        assert_eq!(state.cover_url, "http://example.org/cover.png");
+        assert_eq!(state.to_status().source, "dlna");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Loxone Audioserver
 
-Software-only [Loxone Audioserver](https://www.loxone.com/) for LAN speakers. Loxone zones get transport, volume and now-playing from the speakers themselves; you pick what to play in each speaker's own app (or the streaming service's app). TuneIn and custom radio can be started from the Loxone App and are played through Google Cast. Qobuz can be browsed and played from the Loxone App through Naim and KEF speakers that are logged into Qobuz.
+Software-only [Loxone Audioserver](https://www.loxone.com/) for LAN speakers. Loxone zones get transport, volume and now-playing from the speakers themselves; you pick what to play in each speaker's own app (or the streaming service's app). TuneIn and custom radio can be started from the Loxone App and play on the zone's speaker through its UPnP renderer, or through Google Cast. Qobuz can be browsed and played from the Loxone App through Naim and KEF speakers that are logged into Qobuz.
 
 Runs as a single daemon: Miniserver pairing on port **7095**, Web UI on port **7091**, UDP discovery on **7070**.
 
@@ -10,7 +10,7 @@ Runs as a single daemon: Miniserver pairing on port **7095**, Web UI on port **7
 
 - **Rust** (latest stable) — [rustup](https://rustup.rs/)
 - **Loxone Miniserver** + Config
-- For radio: a **Google Cast** speaker on the LAN
+- For radio: a supported speaker bound to the zone (it plays through its UPnP renderer), or a **Google Cast** speaker
 
 ## Build and run
 
@@ -53,7 +53,7 @@ The page writes `audioserver.players[]` in `audioserver-config.json`, which can 
 | `player_id` | Loxone `playerid` from Miniserver `setconfig` |
 | `loxone_uuid` | Audioplayer uuid from `loxone.state` (auto-synced on `setconfig`) |
 | `name` | Zone display name (auto-synced) |
-| `cast_device_id` | Google Cast device id, needed for radio (see below) |
+| `cast_device_id` | Google Cast device id: needed for voice messages, and for radio on a zone without a speaker or a station its speaker cannot play (HLS) (see below) |
 | `speaker_id` | Speaker to control for play/pause, volume, power and now-playing (see below) |
 | `speaker_host` | Optional manual IP/host for the speaker (overrides discovery) |
 | `speaker_kind` | Needed only with `speaker_host` when mDNS cannot see the speaker: `kef_stream800`, `naim_stream800`, `kef_legacy` or `beo` (Bang & Olufsen BeoLink, e.g. Beoplay M3; its API is on port 8080 of that host) |
@@ -82,7 +82,7 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 
 | UI area | Wire command | Behaviour |
 |---------|--------------|-----------|
-| **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played via Cast |
+| **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played on the speaker (UPnP) or via Cast |
 | **Music services** | `getservices`, `getservicefolder/spotify/qobuz/…`, `serviceplay` | Qobuz (shown as a Spotify-type account), browsed through a Naim or KEF speaker and played on the zone's Naim or KEF speaker; see below |
 | **Queue panel** | `getqueue` | Empty |
 | **Library** (SD / NAS) | `getmediafolder/0` | **Not implemented** |
@@ -105,7 +105,7 @@ The Loxone App only knows Spotify-type music services, so Qobuz is presented as 
 
 `audioserver-config.json` has two sections: `loxone` (the Miniserver `setconfig` snapshot and its CRC) and `audioserver` (`players[]` with zone mappings, volume presets and room favorites).
 
-**Room favorites** are kept per zone in `audioserver-config.json`. A favorite of a TuneIn or custom station plays via Cast. A radio station started from a KEF or Naim speaker's own app can be a favorite too: the audioserver keeps the speaker's own description of the station (`speaker_kind`, `speaker_media`) and plays it on that zone's speaker again. Such a favorite only plays on the same kind of speaker, so copying it to a room with another speaker brand does not work. Qobuz items browsed in the Loxone App can be favorites (they play on a Naim or KEF speaker, see below). Qobuz Connect from the Qobuz app cannot: the speaker does not say what plays, and adding it is refused.
+**Room favorites** are kept per zone in `audioserver-config.json`. A favorite of a TuneIn or custom station plays like a station picked in the app. A radio station started from a KEF or Naim speaker's own app can be a favorite too: the audioserver keeps the speaker's own description of the station (`speaker_kind`, `speaker_media`) and plays it on that zone's speaker again. Such a favorite only plays on the same kind of speaker, so copying it to a room with another speaker brand does not work. Qobuz items browsed in the Loxone App can be favorites (they play on a Naim or KEF speaker, see below). Qobuz Connect from the Qobuz app cannot: the speaker does not say what plays, and adding it is refused.
 
 ## Debugging
 
@@ -215,7 +215,7 @@ CI (`.github/workflows/ci.yml`): Rust format, instrumented tests/coverage/audit 
 |------|--------|
 | Loxone Config pairing (7095) | Done |
 | Loxone Web UI protocol (7091 and/or 7095) | Done |
-| TuneIn / custom radio via Google Cast | Done |
+| TuneIn / custom radio on the speaker (UPnP), Google Cast as fallback | Done |
 | Room favorites, recents, EQ / loudness preferences | Done |
 | Speaker discovery, zone binding, polling and transport routing | Done |
 | KEF W2 platform (LS60) and Naim Mu-so 2nd gen backends | Done (verified on LS60 and Mu-so Qb 2) |
@@ -244,4 +244,4 @@ The Mu-so's physical input is not read yet (it would cost an extra request per p
 KEF and Naim report the station for their built-in radio, not the current song, so Loxone shows the station as title.
 
 **Radio does not start**
-Check `cast_device_id` for that zone in `audioserver-config.json` and that the speaker is on the same LAN segment (mDNS).
+Check that the zone has a speaker bound (admin page, Zones tab) on the same LAN segment: its UPnP renderer is found by SSDP (UDP multicast to port 1900). The log says `speaker command failed` with the reason (an HLS stream, a renderer that did not start it). Such a station plays through Cast only when the zone has a `cast_device_id`.

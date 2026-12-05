@@ -25,6 +25,7 @@ use tracing::{debug, error, info, warn};
 
 use crate::connect_bootstrap::{resync_connect_audio_events, ConnectSurface};
 use crate::radio::{CustomRadioError, CustomRadioStore};
+use crate::upnp::stream::RelayProfile;
 use crate::voice_upload;
 use crate::AppConfig;
 
@@ -65,6 +66,10 @@ async fn serve(
         .route("/api/image/{image_key}", get(image_handler))
         .route("/cors-proxy", get(cors_proxy_handler))
         .route(STREAM_RELAY_PATH, get(stream_relay_handler))
+        .route(
+            &format!("{STREAM_RELAY_PATH}/{{profile}}"),
+            get(stream_relay_profile_handler),
+        )
         .route(
             "/audio/cfg/radios/coverurl/{id}",
             get(radio_cover_get).put(radio_cover_put),
@@ -220,7 +225,7 @@ async fn cors_proxy_handler(
     Query(query): Query<CorsProxyQuery>,
     State(app_state): State<AppState>,
 ) -> Response {
-    let stream = query.id == crate::speaker::kef_legacy::STREAM_RELAY_ID;
+    let stream = (query.id == crate::upnp::stream::STREAM_RELAY_ID).then_some(RelayProfile::Plain);
     relay(query.url, query.id, stream, app_state).await
 }
 
@@ -230,11 +235,31 @@ async fn stream_relay_handler(
     Query(query): Query<StreamRelayQuery>,
     State(app_state): State<AppState>,
 ) -> Response {
-    let id = crate::speaker::kef_legacy::STREAM_RELAY_ID.to_string();
-    relay(query.url, id, true, app_state).await
+    let id = crate::upnp::stream::STREAM_RELAY_ID.to_string();
+    relay(query.url, id, Some(RelayProfile::Plain), app_state).await
 }
 
-async fn relay(url: String, id: String, stream: bool, app_state: AppState) -> Response {
+/// An audio stream for a renderer that wants its own content types (`/cors-proxy/stream/beo`).
+#[axum::debug_handler]
+async fn stream_relay_profile_handler(
+    Path(profile): Path<String>,
+    Query(query): Query<StreamRelayQuery>,
+    State(app_state): State<AppState>,
+) -> Response {
+    let Some(profile) = RelayProfile::from_segment(&profile) else {
+        return cors_error_response(StatusCode::NOT_FOUND);
+    };
+    let id = crate::upnp::stream::STREAM_RELAY_ID.to_string();
+    relay(query.url, id, Some(profile), app_state).await
+}
+
+/// Relay `url`; `stream`: an audio stream for a speaker, answered with that profile's types.
+async fn relay(
+    url: String,
+    id: String,
+    stream: Option<RelayProfile>,
+    app_state: AppState,
+) -> Response {
     let query = CorsProxyQuery { url, id };
     if query.url.is_empty() || !is_allowed_proxy_url(&query.url) {
         return cors_error_response(StatusCode::BAD_REQUEST);
@@ -260,7 +285,7 @@ async fn relay(url: String, id: String, stream: bool, app_state: AppState) -> Re
     // A relayed audio stream's first bytes say whether it is Ogg FLAC, which is repackaged as
     // plain FLAC (a KEF LSX plays only that).
     let mut head = Vec::new();
-    if stream && status.is_success() {
+    if stream.is_some() && status.is_success() {
         while head.len() < STREAM_PROBE_BYTES {
             match reqwest_response.chunk().await {
                 Ok(Some(chunk)) => head.extend_from_slice(&chunk),
@@ -287,6 +312,15 @@ async fn relay(url: String, id: String, stream: bool, app_state: AppState) -> Re
             // The repackaged body is shorter than the upstream's.
             headers.remove(header::CONTENT_LENGTH);
         }
+        if let Some(profile) = stream {
+            let upstream = headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default();
+            if let Ok(value) = profile.content_type(upstream).parse() {
+                headers.insert(header::CONTENT_TYPE, value);
+            }
+        }
     }
     let body = {
         use futures_util::StreamExt;
@@ -303,7 +337,7 @@ async fn relay(url: String, id: String, stream: bool, app_state: AppState) -> Re
         }
     };
     let mut response = response_builder.body(body).unwrap().into_response();
-    if stream {
+    if stream.is_some() {
         relay_as_stream(&mut response);
     }
     response
@@ -753,6 +787,10 @@ mod tests {
         let app = Router::new()
             .route("/cors-proxy", get(cors_proxy_handler))
             .route(super::STREAM_RELAY_PATH, get(super::stream_relay_handler))
+            .route(
+                &format!("{}/{{profile}}", super::STREAM_RELAY_PATH),
+                get(super::stream_relay_profile_handler),
+            )
             .with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -776,6 +814,25 @@ mod tests {
         assert_eq!(relayed.version(), reqwest::Version::HTTP_10);
         assert_eq!(relayed.headers()["content-type"], "audio/flac");
         assert_eq!(relayed.bytes().await.unwrap().to_vec(), flac);
+
+        // The Beoplay M3's names for the same stream; an unknown profile is not found.
+        let beo = reqwest::get(format!(
+            "http://{addr}{}/beo?url={}",
+            super::STREAM_RELAY_PATH,
+            urlencoding::encode(&station)
+        ))
+        .await
+        .unwrap();
+        assert_eq!(beo.headers()["content-type"], "audio/x-flac");
+        assert_eq!(beo.bytes().await.unwrap().to_vec(), flac);
+        let unknown = reqwest::get(format!(
+            "http://{addr}{}/x?url={}",
+            super::STREAM_RELAY_PATH,
+            urlencoding::encode(&station)
+        ))
+        .await
+        .unwrap();
+        assert_eq!(unknown.status(), reqwest::StatusCode::NOT_FOUND);
 
         // Not an audio stream relay (a cover): passed on as it is.
         let plain = get_via("cover").await;

@@ -16,7 +16,7 @@ use crate::{
 };
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use super::{apply_zone_update, cast};
 use crate::remote::IoEvent;
@@ -56,39 +56,17 @@ pub(crate) async fn handle_transport(
                     .command(playerid.0, SpeakerCommand::PlayStation(Arc::new(media)))?;
                 return Ok(());
             }
-            cast_manager.stop_zone(playerid).await.ok();
-            let _ = registry.apply(ZoneUpdate::SetSource {
-                player_id: playerid,
-                source: PlaybackSource::CastRadio {
-                    station_id: opts.id.clone(),
-                },
-            });
-            let zone_name = cast::zone_name_for(zones, playerid.0);
-            let state = match cast_manager.play_radio(playerid, &opts.id, zones).await {
-                Ok(state) => state,
-                Err(e) => {
-                    // Not playing after all: give the zone back, or the speaker's own
-                    // playback would stay hidden behind a Cast session that never started.
-                    cast::release_cast_zone(
-                        playerid,
-                        registry,
-                        zones,
-                        audioserver_serial,
-                        cover_proxy_base,
-                        events,
-                    );
-                    return Err(e);
-                }
-            };
-            cast::fanout_cast_radio_state(
-                registry,
-                state,
-                zone_name,
+            return play_cast_radio(
+                playerid,
+                &opts.id,
+                zones,
                 audioserver_serial,
-                cover_proxy_base,
                 events,
-            );
-            return Ok(());
+                cover_proxy_base,
+                cast_manager,
+                registry,
+            )
+            .await;
         }
         // Only radio can be started from Loxone. Ignore anything else (e.g. a legacy
         // `qobuz:` room favourite) and leave any running radio session untouched.
@@ -212,6 +190,96 @@ pub(crate) async fn handle_transport(
     Ok(())
 }
 
+/// Play a radio station on the zone's Cast device.
+#[allow(clippy::too_many_arguments)]
+async fn play_cast_radio(
+    playerid: Playerid,
+    audiopath: &str,
+    zones: &[ZoneDescriptor],
+    audioserver_serial: &str,
+    events: &broadcast::Sender<IoEvent>,
+    cover_proxy_base: &str,
+    cast_manager: &mut CastPlaybackManager,
+    registry: &mut ZoneRegistry,
+) -> anyhow::Result<()> {
+    cast_manager.stop_zone(playerid).await.ok();
+    let _ = registry.apply(ZoneUpdate::SetSource {
+        player_id: playerid,
+        source: PlaybackSource::CastRadio {
+            station_id: audiopath.to_string(),
+        },
+    });
+    let zone_name = cast::zone_name_for(zones, playerid.0);
+    let state = match cast_manager.play_radio(playerid, audiopath, zones).await {
+        Ok(state) => state,
+        Err(e) => {
+            // Not playing after all: give the zone back, or the speaker's own playback would
+            // stay hidden behind a Cast session that never started.
+            cast::release_cast_zone(
+                playerid,
+                registry,
+                zones,
+                audioserver_serial,
+                cover_proxy_base,
+                events,
+            );
+            return Err(e);
+        }
+    };
+    cast::fanout_cast_radio_state(
+        registry,
+        state,
+        zone_name,
+        audioserver_serial,
+        cover_proxy_base,
+        events,
+    );
+    Ok(())
+}
+
+/// The zone's speaker could not play a station over UPnP (an HLS stream, a renderer that did
+/// not start it): play it on the zone's Cast device instead, when it has one.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn speaker_radio_failed(
+    playerid: Playerid,
+    audiopath: &str,
+    zones: &[ZoneDescriptor],
+    audioserver_serial: &str,
+    events: &broadcast::Sender<IoEvent>,
+    cover_proxy_base: &str,
+    cast_manager: &mut CastPlaybackManager,
+    registry: &mut ZoneRegistry,
+) {
+    if !zone_has_cast(playerid) {
+        return;
+    }
+    info!(
+        player_id = playerid.0,
+        "radio not played by the speaker; playing it through cast"
+    );
+    if let Err(e) = play_cast_radio(
+        playerid,
+        audiopath,
+        zones,
+        audioserver_serial,
+        events,
+        cover_proxy_base,
+        cast_manager,
+        registry,
+    )
+    .await
+    {
+        warn!(player_id = playerid.0, error = %e, "cast radio fallback failed");
+    }
+}
+
+fn zone_has_cast(playerid: Playerid) -> bool {
+    ZoneConfig::get()
+        .players
+        .iter()
+        .any(|p| p.player_id == playerid.0 && p.is_cast_configured())
+}
+
 /// Zone a transport command targets (`None` for non-transport commands).
 pub(crate) fn command_player_id(cmd: &IoCommand) -> Option<Playerid> {
     match cmd {
@@ -237,19 +305,11 @@ fn volume_target(step: VolumeStep, stored: Option<u8>) -> u8 {
     .clamp(0, 100) as u8
 }
 
-/// Whether radio for this zone plays on its speaker rather than a Cast device: the speaker
-/// plays streams itself and the zone has no Cast device configured.
+/// Whether radio for this zone plays on its speaker (every kind has a UPnP renderer) rather
+/// than a Cast device. A bound speaker comes first; what it cannot play falls back to Cast
+/// ([`speaker_radio_failed`]).
 fn speaker_plays_radio(playerid: Playerid, speaker_manager: &SpeakerManager) -> bool {
-    if !speaker_manager
-        .kind(playerid.0)
-        .is_some_and(|kind| kind.plays_streams())
-    {
-        return false;
-    }
-    !ZoneConfig::get()
-        .players
-        .iter()
-        .any(|p| p.player_id == playerid.0 && p.is_cast_configured())
+    speaker_manager.kind(playerid.0).is_some()
 }
 
 #[cfg(test)]
@@ -389,7 +449,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn radio_on_a_stream_playing_speaker_without_cast_goes_to_the_speaker() {
+    async fn radio_goes_to_the_zones_speaker_even_with_a_cast_device() {
         use crate::speaker::{
             binding::ZoneSpeakerTarget, fake, fake::FakeSpeaker, manager::PollTiming, SpeakerKind,
             SpeakerStatus,
@@ -397,6 +457,18 @@ mod tests {
         use std::time::Duration;
 
         let _config = AudioserverConfigFile::lock_for_test();
+        // Cast is only the fallback for what the speaker's renderer cannot play.
+        AudioserverConfigFile::reset_cache_for_test(AudioserverConfigFile {
+            audioserver: crate::config::ZoneConfigBody {
+                players: vec![crate::config::PlayerMapping {
+                    player_id: 5,
+                    cast_device_id: Some("cast-5".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
         let fake_speaker = FakeSpeaker::with_status(SpeakerStatus::default());
         let (tx, mut rx) = mpsc::channel(16);
         let mut manager = SpeakerManager::with_connector(
@@ -414,8 +486,8 @@ mod tests {
         );
         manager.sync(&[ZoneSpeakerTarget {
             player_id: 5,
-            speaker_id: "lsx".into(),
-            kind: SpeakerKind::KefLegacy,
+            speaker_id: "muso".into(),
+            kind: SpeakerKind::NaimStream800,
             host: "10.0.0.9".into(),
         }]);
         tokio::time::timeout(Duration::from_secs(2), rx.recv())

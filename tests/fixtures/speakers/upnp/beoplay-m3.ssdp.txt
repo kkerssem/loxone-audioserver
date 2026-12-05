@@ -1,0 +1,9 @@
+HTTP/1.1 200 OK
+Location: http://10.0.0.20:50998/00000000-0000-4000-8000-000000000001.xml
+Ext:
+USN: uuid:00000000-0000-4000-8000-000000000001::urn:schemas-upnp-org:device:MediaRenderer:1
+Server: Linux/4.1.15 UPnP/1.0 GUPnP/1.0.2
+Cache-Control: max-age=1800
+ST: urn:schemas-upnp-org:device:MediaRenderer:1
+Content-Length: 0
+

@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use tracing::{debug, warn};
 
 use crate::player_state::Mode;
+use crate::upnp::stream::{RelayPolicy, RelayProfile, UpnpRadio, RADIO_PLAY_TIMEOUT};
 
 use super::{
     ServiceRows, SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus,
@@ -143,10 +144,30 @@ pub struct Stream800 {
     /// KEF: base of its airable paths (`airable:https://<n>.airable.io`), where its Qobuz
     /// items are; looked up once, on the first Qobuz item played.
     airable_base: Mutex<Option<String>>,
+    /// Loxone radio (TuneIn, custom streams) played through the speaker's UPnP renderer.
+    radio: UpnpRadio,
+    /// Audiopath of our UPnP radio when a voice message took the speaker over.
+    interrupted_radio: Mutex<Option<String>>,
     wake: WakeTiming,
 }
 
+/// How the renderer gets radio streams: a Mu-so fetches HTTPS and Ogg FLAC itself, an LS60
+/// closes the connection for internet radio URLs and plays them through the relay.
+fn radio_relay_policy(vendor: Vendor) -> RelayPolicy {
+    match vendor {
+        Vendor::Naim => RelayPolicy::WhenNeeded,
+        Vendor::Kef => RelayPolicy::Always(RelayProfile::Plain),
+    }
+}
+
 impl Stream800 {
+    /// Our UPnP radio in the status, when it is what the speaker plays (`serviceID: UPnP`).
+    fn present_radio(&self, mut status: SpeakerStatus) -> SpeakerStatus {
+        let renderer = status.source == "upnp";
+        self.radio.present(&mut status, renderer);
+        status
+    }
+
     pub fn new(host: &str, vendor: Vendor) -> Self {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_millis(1500))
@@ -164,6 +185,8 @@ impl Stream800 {
             last_station: Mutex::new(None),
             naim_power_seen: Mutex::new(None),
             airable_base: Mutex::new(None),
+            radio: UpnpRadio::new(host, radio_relay_policy(vendor)),
+            interrupted_radio: Mutex::new(None),
             wake: WakeTiming::DEFAULT,
         }
     }
@@ -1047,7 +1070,7 @@ impl SpeakerBackend for Stream800 {
                 ..Default::default()
             };
             self.observe_live_stream(&status);
-            return Ok(self.present_stopped_station(status));
+            return Ok(self.present_radio(self.present_stopped_station(status)));
         }
         let (player_data, volume, mute, play_time) = tokio::join!(
             self.get_data(PATH_PLAYER_DATA),
@@ -1064,16 +1087,26 @@ impl SpeakerBackend for Stream800 {
             source.as_deref(),
         );
         self.observe_live_stream(&status);
-        Ok(self.present_stopped_station(status))
+        Ok(self.present_radio(self.present_stopped_station(status)))
     }
 
     async fn play(&self) -> Result<()> {
+        if self.radio.played().is_some() {
+            return self.radio.resume().await;
+        }
         self.set_playing(true).await
     }
 
     /// Keep the live stream that plays now (radio has a replayable `mediaRoles`). A pausable
     /// track (e.g. Qobuz) is not kept: once another source took over, `play` cannot resume it.
     async fn interrupt(&self) -> Result<bool> {
+        let radio = self.radio.played().map(|played| played.audiopath);
+        let ours = radio.is_some();
+        *self.interrupted_radio.lock().expect("interrupted lock") = radio;
+        if ours {
+            *self.interrupted.lock().expect("interrupted lock") = None;
+            return Ok(true);
+        }
         let view = self.player_view().await?;
         let media = (view.state == "playing")
             .then_some(view.replay_media)
@@ -1087,6 +1120,17 @@ impl SpeakerBackend for Stream800 {
     /// play restarts stopped radio (`play` with its `mediaRoles`). Verified after a Cast voice
     /// message on an LS60 (airable) and a Mu-so Qb 2 (vTuner), 2026-11-15.
     async fn resume_interrupted(&self) -> Result<bool> {
+        let radio = self
+            .interrupted_radio
+            .lock()
+            .expect("interrupted lock")
+            .take();
+        if let Some(audiopath) = radio {
+            self.radio
+                .play_audiopath(&audiopath, false, Duration::ZERO)
+                .await?;
+            return Ok(true);
+        }
         let Some(media) = self.interrupted.lock().expect("interrupted lock").take() else {
             return Ok(false);
         };
@@ -1109,12 +1153,23 @@ impl SpeakerBackend for Stream800 {
     }
 
     async fn pause(&self) -> Result<()> {
+        if self.radio.played().is_some() {
+            return self.radio.stop().await;
+        }
         self.set_playing(false).await
     }
 
     /// Set the level and, for a non-zero level on a muted speaker, unmute it: Loxone shows a
     /// muted speaker as volume 0, so raising the volume must make it audible.
     async fn play_station(&self, media: &Value) -> Result<()> {
+        if let Some(audiopath) = super::radio_audiopath(media) {
+            let woke = self.wake_for_stream().await?;
+            return self
+                .radio
+                .play_audiopath(audiopath, woke, self.wake.timeout)
+                .await;
+        }
+        self.radio.forget();
         self.play_after_wake(media).await?;
         self.keep_replayed_stream(media.clone());
         Ok(())
@@ -1131,6 +1186,7 @@ impl SpeakerBackend for Stream800 {
         } else {
             media
         };
+        self.radio.forget();
         self.play_after_wake(media).await?;
         self.remember("playing", None);
         Ok(())
@@ -1138,7 +1194,7 @@ impl SpeakerBackend for Stream800 {
 
     /// Waking and retrying a play after it takes longer than a poll.
     fn command_timeout(&self) -> Option<Duration> {
-        Some(self.wake.timeout * 2 + COMMAND_REQUEST_TIMEOUT * 3)
+        Some((self.wake.timeout * 2 + COMMAND_REQUEST_TIMEOUT * 3).max(RADIO_PLAY_TIMEOUT))
     }
 
     /// Naim: `/nowplaying?cmd=next|prev` (port 80 `next_` / `previous` answer but do nothing on
@@ -1209,6 +1265,7 @@ impl SpeakerBackend for Stream800 {
             // Switched off: a stream kept from before must not restart on the next wake.
             *self.live_stream.lock().expect("stream lock") = None;
             *self.last_station.lock().expect("station lock") = None;
+            self.radio.forget();
         }
         match self.vendor {
             Vendor::Kef => {
@@ -1255,6 +1312,12 @@ mod tests {
             "muso_qobuz" => include_str!(
                 "../../tests/fixtures/speakers/muso_player_data_qobuz_connect_playing.json"
             ),
+            "muso_upnp" => {
+                include_str!("../../tests/fixtures/speakers/muso_player_data_upnp_playing.json")
+            }
+            "ls60_upnp" => {
+                include_str!("../../tests/fixtures/speakers/ls60_player_data_upnp_playing.json")
+            }
             other => panic!("unknown fixture {other}"),
         };
         serde_json::from_str(text).unwrap()
@@ -1262,6 +1325,30 @@ mod tests {
 
     fn first(v: Value) -> Value {
         unwrap_get_data("test", v).unwrap()
+    }
+
+    /// While the speaker's renderer plays our stream, both report it as `UPnP` with the DIDL
+    /// title we sent, which is how [`UpnpRadio::present`] recognises it (2026-12-05).
+    #[test]
+    fn a_stream_on_the_renderer_reads_as_upnp_with_our_title() {
+        for name in ["muso_upnp", "ls60_upnp"] {
+            let status = parse_status(
+                SpeakerPower::On,
+                // Captured as one `getData` value, not wrapped in a list.
+                &fixture(name)["value"],
+                &json!({"type":"i32_","i32_":20}),
+                None,
+                None,
+                Some("wifi"),
+            );
+            assert_eq!(status.source, "upnp", "{name}");
+            assert_eq!(status.title, "Phase0 Test Station", "{name}");
+            assert_eq!(status.mode, Some(Mode::Play), "{name}");
+            assert!(
+                status.station.is_none(),
+                "{name}: not the speaker's own station"
+            );
+        }
     }
 
     #[test]

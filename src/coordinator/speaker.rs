@@ -192,6 +192,8 @@ pub(crate) fn handle_speaker_event(
             cover_proxy_base,
             events,
         ),
+        // Handled by the coordinator loop, which has the Cast manager.
+        SpeakerEvent::RadioFailed { .. } => {}
     }
 }
 
