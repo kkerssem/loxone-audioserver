@@ -128,7 +128,8 @@ Not replayable:
 |--------|--------|
 | Naim radio (vTuner) | `vtuner:<base64>`: the base64 holds the station id, stream id and a `radioeu.naimaudio.com/api/ir/stationstream?id=…` URL |
 | KEF radio (airable) | `airable:https://…airable.io/…` |
-| Qobuz item (browsed) | `qobuz:/track?id=<id>`, `qobuz:/album?id=<id>`, `qobuz:/playlist?id=<id>` |
+| Qobuz item (browsed, Naim) | `qobuz:/track?id=<id>`, `qobuz:/album?id=<id>`, `qobuz:/playlist?id=<id>` |
+| Qobuz item (KEF, airable) | `airable:https://<n>.airable.io/id/qobuz/{track,album,playlist,artist}/<id>` |
 | Qobuz from the Naim app | `playlists:pq/getitems` (the Naim play queue) |
 | Qobuz Connect (Qobuz app) | none |
 
@@ -136,7 +137,7 @@ When a Qobuz item plays, `trackRoles.mediaData.activeResource.uri` holds a **sig
 
 ## Browsing: `getRows`
 
-Folder trees of the services the speaker is logged into. Checked on the Mu-so (2026-11-18); KEF not checked.
+Folder trees of the services the speaker is logged into. Checked on the Mu-so (2026-11-18) and the LS60 (2026-12-05); the two differ, see [Qobuz on a KEF](#qobuz-on-a-kef-airable).
 
 | Root | Result |
 |------|--------|
@@ -148,7 +149,7 @@ Folder trees of the services the speaker is logged into. Checked on the Mu-so (2
 | `qobuz:/user/favourites/` | Tracks (`containerType: "playlist"`, playable as a whole), Albums, Artists |
 | `playlists:pq/getitems` | The Naim play queue (filled by Naim favourites and the Naim app) |
 | `vtuner:` | Empty, with `rowsRedirect: "vtuner:loginPage/55"` |
-| `ui:`, `playlists:`, `airable:` | HTTP 500 |
+| `ui:`, `playlists:`, `airable:` | HTTP 500 (Mu-so; on the LS60 `ui:` and `airable:` answer, and `qobuz:` is HTTP 500) |
 
 Row shape:
 
@@ -196,3 +197,19 @@ While a browsed item plays, `trackRoles.path` is the track (`qobuz:/track?id=…
 ## Volume
 
 `player:volume` (`i32_`, 0–100). A muted speaker keeps its level; the Loxone App shows mute as volume 0, so raising the volume also writes `mute` false. Speakers report a new level a moment late: a second quick step must not start from the old reading.
+
+## Qobuz on a KEF (airable)
+
+A KEF has no `qobuz:` tree (`getRows qobuz:` answers HTTP 500 "Node at path 'qobuz:' does not exist"). Its Qobuz is one of the airable services, with the speaker's own Qobuz login (LS60, 2026-12-05, read-only):
+
+| Path | Result |
+|------|--------|
+| `airable:` | Radio, Podcasts, TIDAL, Deezer, Qobuz, …: `airable:https://<n>.airable.io/<service>`. `<n>` belongs to the speaker; never store it in fixtures |
+| `airable:https://<n>.airable.io/qobuz` | Search, Discover, Playlists, Favorites (Albums, Tracks, Artists), Purchases |
+| Rows | `id` `airable://qobuz/<kind>/<id>`, `path` `airable:https://<n>.airable.io/id/qobuz/<kind>/<id>`, with the same Qobuz ids as on the Naim. Albums and playlists have `containerPlayable: true`; artists do not |
+| Track row | `type: "audio"`; `mediaData.metaData` has `prePlayPath` `airable:preplay\?serviceType\=qobuz&dataType\=track&objectId\=<id>` (with those backslashes), `contentPlayContextPath` `airable:playContext:https://<n>.airable.io/id/qobuz/track/<id>`, `playbackStateChangePath` `airable:statechange`; `mediaData.resources` holds account stream URLs (never store them) |
+
+The audioserver keeps browsing Qobuz through a Naim (the `qobuz:/…` folders) and plays an item on a KEF zone by building that KEF's airable path from the Qobuz id: the base comes from the `Qobuz` row of `airable:`, looked up once per speaker ([`qobuz::kef_media`](../../src/qobuz.rs)). A KEF Qobuz track's `trackRoles.path` is its airable path, read back as `qobuz:track:<id>`.
+
+Verified on the LS60 (2026-12-05): a playlist played this way (`play` with `mediaRoles` `{"type":"container","containerPlayable":true,"path":"airable:…/id/qobuz/playlist/<id>"}`) starts its first track and reports it as playing, with `trackRoles.path` the track's airable path. A single track (`type: "audio"` with the airable `prePlayPath`, `contentPlayContextPath` and `playbackStateChangePath` above, without `resources`) plays too, and the speaker fills in its title and artist itself. Albums and artists are built the same way but not played yet. Live check: `STREAM800_QOBUZ=<host>:kef STREAM800_QOBUZ_ITEM=qobuz:album:<id> cargo test live_qobuz_play -- --ignored --nocapture`.
+

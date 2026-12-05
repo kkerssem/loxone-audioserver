@@ -23,7 +23,7 @@ use super::cast::release_cast_zone;
 
 /// The speaker Qobuz is browsed through: the bound speaker with the lowest zone id that can.
 pub(crate) fn browse_backend(manager: &SpeakerManager) -> Option<Arc<dyn SpeakerBackend>> {
-    manager.first_backend(SpeakerKind::plays_qobuz)
+    manager.first_backend(SpeakerKind::browses_qobuz)
 }
 
 fn empty(folder_id: &str, name: &str, start: usize) -> BrowseResult {
@@ -335,10 +335,15 @@ mod tests {
         let plan = plan_play_item(Some(SpeakerKind::NaimStream800), "qobuz:album:A1").unwrap();
         assert!(matches!(plan.as_slice(), [SpeakerCommand::PlayItem(m)]
             if m["path"] == "qobuz:/album?id=A1"));
-        assert_eq!(
-            plan_play_item(Some(SpeakerKind::KefStream800), "qobuz:album:A1"),
-            Err("speaker cannot play qobuz")
-        );
+        // A KEF plays it too; the backend finds the item under its airable service.
+        let plan = plan_play_item(Some(SpeakerKind::KefStream800), "qobuz:album:A1").unwrap();
+        assert!(matches!(plan.as_slice(), [SpeakerCommand::PlayItem(_)]));
+        for kind in [SpeakerKind::KefLegacy, SpeakerKind::Beo] {
+            assert_eq!(
+                plan_play_item(Some(kind), "qobuz:album:A1"),
+                Err("speaker cannot play qobuz")
+            );
+        }
         assert_eq!(
             plan_play_item(None, "qobuz:album:A1"),
             Err("no speaker bound to zone")

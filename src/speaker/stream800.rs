@@ -137,6 +137,9 @@ pub struct Stream800 {
     last_station: Mutex<Option<SpeakerStatus>>,
     /// Naim: power from the last `/power` lookup that answered, kept when a lookup fails.
     naim_power_seen: Mutex<Option<SpeakerPower>>,
+    /// KEF: base of its airable paths (`airable:https://<n>.airable.io`), where its Qobuz
+    /// items are; looked up once, on the first Qobuz item played.
+    airable_base: Mutex<Option<String>>,
     wake: WakeTiming,
 }
 
@@ -157,6 +160,7 @@ impl Stream800 {
             interrupted: Mutex::new(None),
             last_station: Mutex::new(None),
             naim_power_seen: Mutex::new(None),
+            airable_base: Mutex::new(None),
             wake: WakeTiming::DEFAULT,
         }
     }
@@ -232,6 +236,24 @@ impl Stream800 {
             .await
             .with_context(|| format!("getRows {path}: invalid json"))?;
         parse_rows(path, body)
+    }
+
+    /// KEF: the base of its airable paths, from the `Qobuz` row of its `airable:` folder.
+    async fn airable_base(&self) -> Result<String> {
+        if let Some(base) = self.airable_base.lock().ok().and_then(|b| b.clone()) {
+            return Ok(base);
+        }
+        let folder = self.get_rows("airable:", 0, 50).await?;
+        let base = folder
+            .rows
+            .iter()
+            .filter_map(|row| row.get("path").and_then(Value::as_str))
+            .find_map(crate::qobuz::airable_base)
+            .context("no qobuz in the speaker's airable services")?;
+        if let Ok(mut cached) = self.airable_base.lock() {
+            *cached = Some(base.clone());
+        }
+        Ok(base)
     }
 
     async fn naim_power(&self, timeout: Option<Duration>) -> Result<Value> {
@@ -690,6 +712,14 @@ fn stopped_station_as_paused(
     })
 }
 
+/// A Qobuz item described the Naim way (`qobuz:/album?id=…`), which a KEF plays under airable.
+fn is_naim_qobuz(media: &Value) -> bool {
+    media
+        .get("path")
+        .and_then(Value::as_str)
+        .is_some_and(|path| path.starts_with("qobuz:/"))
+}
+
 /// A `getRows` reply as a page of rows. Errors come back as `{"error":{"message":…}}`.
 fn parse_rows(path: &str, body: Value) -> Result<ServiceRows> {
     if let Some(err) = body.get("error") {
@@ -1089,6 +1119,14 @@ impl SpeakerBackend for Stream800 {
     /// Play an item (a `getRows` row or a description built from its path). Whether it pauses
     /// is read from the speaker on the next pause.
     async fn play_item(&self, media: &Value) -> Result<()> {
+        let kef_item;
+        let media = if self.vendor == Vendor::Kef && is_naim_qobuz(media) {
+            let base = self.airable_base().await?;
+            kef_item = crate::qobuz::kef_media(media, &base).context("not a qobuz item")?;
+            &kef_item
+        } else {
+            media
+        };
         self.play_after_wake(media).await?;
         self.remember("playing", None);
         Ok(())
@@ -2043,6 +2081,65 @@ mod tests {
             assert!(kef.skip(true).await.is_err(), "not checked on KEF yet");
         }
 
+        #[tokio::test]
+        async fn a_kef_plays_a_qobuz_item_under_its_airable_service() {
+            let base = "https://1000000000.airable.io";
+            let (fake, router) = getdata_router(&fake_with(&[
+                (
+                    PATH_KEF_SOURCE,
+                    json!({"type": "kefPhysicalSource", "kefPhysicalSource": "wifi"}),
+                ),
+                (PATH_PLAYER_DATA, json!({"state": "playing"})),
+                (
+                    "rows:airable:",
+                    json!([
+                        {"title": "Radio", "path": format!("airable:{base}/airable/radios")},
+                        {"title": "Qobuz", "path": format!("airable:{base}/qobuz")},
+                    ]),
+                ),
+            ]));
+            let addr = serve(fake.clone(), router.route("/api/getRows", get(get_rows))).await;
+            let speaker = kef_on(&addr);
+
+            let playlist = json!({"type": "container", "path": "qobuz:/playlist?id=64085840", "containerPlayable": true});
+            speaker.play_item(&playlist).await.unwrap();
+            let writes = fake.writes.lock().unwrap().clone();
+            assert_eq!(
+                writes.last().unwrap()["value"]["mediaRoles"],
+                json!({"type": "container", "containerPlayable": true,
+                       "path": format!("airable:{base}/id/qobuz/playlist/64085840")})
+            );
+            assert_eq!(
+                speaker.airable_base.lock().unwrap().as_deref(),
+                Some(format!("airable:{base}").as_str())
+            );
+            // Anything else plays as it is.
+            speaker
+                .play_item(&json!({"path": "airable:x"}))
+                .await
+                .unwrap();
+            let writes = fake.writes.lock().unwrap().clone();
+            assert_eq!(
+                writes.last().unwrap()["value"]["mediaRoles"],
+                json!({"path": "airable:x"})
+            );
+        }
+
+        #[tokio::test]
+        async fn a_kef_without_qobuz_says_so() {
+            let (fake, router) = getdata_router(&fake_with(&[(
+                "rows:airable:",
+                json!([{"title": "Radio", "path": "airable:https://1.airable.io/airable/radios"}]),
+            )]));
+            let addr = serve(fake.clone(), router.route("/api/getRows", get(get_rows))).await;
+            let err = kef_on(&addr)
+                .play_item(&json!({"type": "container", "path": "qobuz:/album?id=A1"}))
+                .await
+                .unwrap_err();
+            assert!(err.to_string().contains("no qobuz"), "{err}");
+            assert!(fake.writes.lock().unwrap().is_empty());
+        }
+
         fn controls_sent(fake: &Fake) -> Vec<Value> {
             fake.writes
                 .lock()
@@ -2574,6 +2671,40 @@ mod tests {
         };
         let status = Stream800::new(host, vendor).status().await.unwrap();
         println!("{status:#?}");
+    }
+
+    /// Plays a Qobuz item on a real speaker, as the Loxone App's `serviceplay` does (starts
+    /// playback): `STREAM800_QOBUZ=<host>:kef|naim STREAM800_QOBUZ_ITEM=qobuz:playlist:<id>
+    /// cargo test live_qobuz_play -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "needs a real speaker on the LAN; starts playback"]
+    async fn live_qobuz_play() {
+        let spec = std::env::var("STREAM800_QOBUZ").expect("STREAM800_QOBUZ=host:kef|naim");
+        let (host, vendor) = spec.split_once(':').expect("host:vendor");
+        let vendor = if vendor == "naim" {
+            Vendor::Naim
+        } else {
+            Vendor::Kef
+        };
+        let item = std::env::var("STREAM800_QOBUZ_ITEM").expect("STREAM800_QOBUZ_ITEM=qobuz:…");
+        let media = crate::qobuz::media_for(&item, None).expect("a qobuz item");
+        let speaker = Stream800::new(host, vendor);
+        speaker.play_item(&media).await.unwrap();
+        println!(
+            "played {item}; airable base found: {}",
+            speaker.airable_base.lock().unwrap().is_some()
+        );
+        for _ in 0..6 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let status = speaker.status().await.unwrap();
+            println!(
+                "mode={:?} title={:?} artist={:?} track={:?}",
+                status.mode,
+                status.title,
+                status.artist,
+                crate::qobuz::track_audiopath(&status.track_path)
+            );
+        }
     }
 
     /// Plays on a real speaker (wakes it if asleep): a station from a saved `mediaRoles` file.
