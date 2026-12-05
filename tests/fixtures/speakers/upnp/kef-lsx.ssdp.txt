@@ -1,0 +1,8 @@
+HTTP/1.1 200 OK
+CACHE-CONTROL: max-age=1800
+EXT:
+LOCATION: http://10.0.0.21:8080/description.xml
+SERVER: KnOS/3.2 UPnP/1.0 DMP/3.5
+ST: urn:schemas-upnp-org:device:MediaRenderer:1
+USN: uuid:00000000-0000-4000-8000-000000000002::urn:schemas-upnp-org:device:MediaRenderer:1
+

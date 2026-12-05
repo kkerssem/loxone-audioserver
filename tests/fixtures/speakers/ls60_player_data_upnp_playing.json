@@ -1,0 +1,90 @@
+{
+ "type": "value",
+ "path": "player:player/data",
+ "value": {
+  "status": {
+   "timeSeek": false,
+   "byteSeek": false,
+   "duration": 0
+  },
+  "matchingMediaRoles": [],
+  "trackRoles": {
+   "id": "4",
+   "persistentMetaData": true,
+   "audioType": "musicTrack",
+   "icon": "http://example.org/cover.png",
+   "title": "Phase0 Test Station",
+   "mediaData": {
+    "resources": [
+     {
+      "nrAudioChannels": 2,
+      "mimeType": "audio/mpeg",
+      "contentFeatures": "",
+      "nominalBitRate": 192000,
+      "bitsPerSample": 16,
+      "sampleFrequency": 44100,
+      "maxBitRate": 192018,
+      "codec": "MP3",
+      "bitRate": 192018,
+      "uri": "http://10.0.0.2:7091/cors-proxy/stream?url=http%3A%2F%2Fstream.radioparadise.com%2Fmp3-192",
+      "minBitRate": 191712
+     }
+    ],
+    "metaData": {
+     "allowSeekTime": true,
+     "organization": "Radio Paradise (192k mp3)",
+     "playLogicPath": "upnprenderer:playlogic",
+     "allowPause": true,
+     "serviceID": "UPnP",
+     "allowSeekBytes": true
+    },
+    "activeResource": {
+     "nrAudioChannels": 2,
+     "mimeType": "audio/mpeg",
+     "contentFeatures": "",
+     "nominalBitRate": 192000,
+     "bitsPerSample": 16,
+     "sampleFrequency": 44100,
+     "maxBitRate": 192018,
+     "codec": "MP3",
+     "bitRate": 192018,
+     "minBitRate": 191712
+    }
+   },
+   "type": "audio"
+  },
+  "playId": {
+   "timestamp": 6892754624,
+   "systemMemberId": "ls60w-00000000-0000-4000-8000-000000000002"
+  },
+  "controls": {
+   "seekTrack": true,
+   "seekBytes": true,
+   "pause": true,
+   "seekTime": true,
+   "previous": true,
+   "next_": true
+  },
+  "mediaRoles": {
+   "audioType": "musicTrack",
+   "title": "UPnP Renderer",
+   "doNotTrack": true,
+   "mediaData": {
+    "resources": [
+     {
+      "uri": "http://10.0.0.2:7091/cors-proxy/stream?url=http%3A%2F%2Fstream.radioparadise.com%2Fmp3-192"
+     }
+    ],
+    "metaData": {
+     "playLogicPath": "upnprenderer:playlogic",
+     "serviceID": "UPnP"
+    }
+   },
+   "type": "audio"
+  },
+  "sessionId": 1,
+  "state": "playing",
+  "error": "",
+  "streamId": 208
+ }
+}

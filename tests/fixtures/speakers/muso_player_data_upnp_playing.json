@@ -1,0 +1,91 @@
+{
+ "timestamp": 1796498967234,
+ "type": "value",
+ "modifiable": true,
+ "path": "player:player/data",
+ "value": {
+  "streamId": 11,
+  "status": {
+   "timeSeek": false,
+   "byteSeek": false,
+   "duration": -1
+  },
+  "matchingMediaRoles": [],
+  "playId": {
+   "timestamp": 28684273,
+   "systemMemberId": "naims810x-00000000-0000-4000-8000-000000000001"
+  },
+  "controls": {
+   "seekTrack": true,
+   "pause": true,
+   "next_": true,
+   "seekBytes": true,
+   "seekTime": true,
+   "previous": true
+  },
+  "trackRoles": {
+   "icon": "http://example.org/cover.png",
+   "id": "6",
+   "persistentMetaData": true,
+   "audioType": "musicTrack",
+   "title": "Phase0 Test Station",
+   "type": "audio",
+   "mediaData": {
+    "activeResource": {
+     "nominalBitRate": 192000,
+     "minBitRate": 191712,
+     "mimeType": "audio/mpeg",
+     "nrAudioChannels": 2,
+     "codec": "MPEG-1 Layer 3 (MP3)",
+     "contentFeatures": "",
+     "bitRate": 192018,
+     "maxBitRate": 192018,
+     "sampleFrequency": 44100,
+     "uri": "http://stream.radioparadise.com/mp3-192",
+     "bitsPerSample": 16
+    },
+    "resources": [
+     {
+      "nominalBitRate": 192000,
+      "minBitRate": 191712,
+      "mimeType": "audio/mpeg",
+      "nrAudioChannels": 2,
+      "codec": "MPEG-1 Layer 3 (MP3)",
+      "contentFeatures": "",
+      "bitRate": 192018,
+      "maxBitRate": 192018,
+      "sampleFrequency": 44100,
+      "uri": "http://stream.radioparadise.com/mp3-192",
+      "bitsPerSample": 16
+     }
+    ],
+    "metaData": {
+     "allowSeekBytes": true,
+     "organization": "Radio Paradise (192k mp3)",
+     "allowSeekTime": true,
+     "allowPause": true,
+     "serviceID": "UPnP",
+     "playLogicPath": "upnprenderer:playlogic"
+    }
+   }
+  },
+  "state": "playing",
+  "error": "",
+  "mediaRoles": {
+   "audioType": "musicTrack",
+   "type": "audio",
+   "doNotTrack": true,
+   "mediaData": {
+    "resources": [
+     {
+      "uri": "http://stream.radioparadise.com/mp3-192"
+     }
+    ],
+    "metaData": {
+     "serviceID": "UPnP",
+     "playLogicPath": "upnprenderer:playlogic"
+    }
+   }
+  }
+ }
+}
