@@ -28,7 +28,7 @@ use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::{SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus};
 use crate::player_state::Mode;
@@ -57,22 +57,49 @@ pub fn set_stream_relay(base: &str) {
     let _ = STREAM_RELAY.set(base.trim_end_matches('/').to_string());
 }
 
-/// The URL the speaker can fetch: HTTPS through the relay at `relay`, anything else as is.
-fn speaker_fetch_url(url: &str, relay: Option<&str>) -> String {
+/// The URL the speaker can fetch: through the relay at `relay` for HTTPS (the speaker cannot
+/// fetch it) and for Ogg FLAC (`ogg_flac`: the relay repackages it as plain FLAC, which is all
+/// the speaker plays), anything else as is.
+fn speaker_fetch_url(url: &str, relay: Option<&str>, ogg_flac: bool) -> String {
     match relay {
-        Some(base)
-            if url
-                .trim_start()
-                .to_ascii_lowercase()
-                .starts_with("https://") =>
-        {
+        Some(base) if ogg_flac || is_https(url) => {
             format!(
-                "{base}/cors-proxy?url={}&id=stream",
+                "{base}{}?url={}",
+                crate::remote::STREAM_RELAY_PATH,
                 urlencoding::encode(url.trim())
             )
         }
         _ => url.to_string(),
     }
+}
+
+fn is_https(url: &str) -> bool {
+    url.trim_start()
+        .to_ascii_lowercase()
+        .starts_with("https://")
+}
+
+/// How long a stream may take to start before the speaker is taken not to play it (a live
+/// stream starts within about 1.5 s on an LSX).
+const PLAY_START_TIMEOUT: Duration = Duration::from_secs(8);
+
+/// Bytes of a stream read to recognise its format.
+const STREAM_PROBE_BYTES: usize = 512;
+
+/// Whether the stream at `url` is Ogg FLAC (Radio Paradise's FLAC stream is), from its first
+/// bytes. Best effort: a stream that cannot be read now is taken as not Ogg FLAC.
+async fn is_ogg_flac_stream(http: &reqwest::Client, url: &str) -> bool {
+    let Ok(mut response) = http.get(url).send().await else {
+        return false;
+    };
+    let mut head = Vec::new();
+    while head.len() < STREAM_PROBE_BYTES {
+        match response.chunk().await {
+            Ok(Some(chunk)) => head.extend_from_slice(&chunk),
+            _ => break,
+        }
+    }
+    crate::ogg_flac::is_ogg_flac(&head)
 }
 
 /// One control burst: connecting (with retries while another client holds the port) and
@@ -270,6 +297,7 @@ impl KefLegacy {
             xml_escape(&metadata)
         );
         let deadline = Instant::now() + self.wake.timeout;
+        let mut playing = false;
         loop {
             let attempt = async {
                 self.soap("SetAVTransportURI", &set_uri).await?;
@@ -281,6 +309,7 @@ impl KefLegacy {
                 Ok(()) if !woke => break,
                 Ok(()) => {
                     if self.starts_playing().await {
+                        playing = true;
                         break;
                     }
                 }
@@ -293,16 +322,40 @@ impl KefLegacy {
             }
             tokio::time::sleep(self.wake.retry).await;
         }
+        // The speaker takes any URL and only then finds it cannot play it (an Ogg FLAC
+        // stream not relayed, an unsupported codec): it stays stopped without an error.
+        if !playing
+            && !self
+                .reaches_playing(self.wake.timeout.min(PLAY_START_TIMEOUT))
+                .await
+        {
+            warn!(
+                addr = %self.control_addr,
+                audiopath = %stream.audiopath,
+                "kef speaker did not start the stream; its format may not be supported"
+            );
+        }
         *self.stream.lock().expect("stream lock") = Some(stream.clone());
         Ok(())
     }
 
-    /// Whether the transport reaches `PLAYING` / `TRANSITIONING` within a few seconds.
-    async fn starts_playing(&self) -> bool {
-        let until = Instant::now() + self.wake.retry * 4;
+    /// Whether the transport reaches `PLAYING` / `TRANSITIONING` within `timeout`.
+    async fn plays_within(&self, timeout: Duration) -> bool {
+        self.transport_reaches(timeout, &["PLAYING", "TRANSITIONING"])
+            .await
+    }
+
+    /// Whether the transport reaches `PLAYING` within `timeout`. `TRANSITIONING` is not
+    /// enough here: the LSX shows it briefly for a stream it then cannot play.
+    async fn reaches_playing(&self, timeout: Duration) -> bool {
+        self.transport_reaches(timeout, &["PLAYING"]).await
+    }
+
+    async fn transport_reaches(&self, timeout: Duration, states: &[&str]) -> bool {
+        let until = Instant::now() + timeout;
         loop {
             if let Ok(state) = self.transport_state().await {
-                if matches!(state.as_str(), "PLAYING" | "TRANSITIONING") {
+                if states.contains(&state.as_str()) {
                     return true;
                 }
             }
@@ -311,6 +364,34 @@ impl KefLegacy {
             }
             tokio::time::sleep(self.wake.retry).await;
         }
+    }
+
+    /// Whether the transport reaches `PLAYING` / `TRANSITIONING` within a few seconds.
+    /// The URL the speaker fetches a station from, and its content type: an Ogg FLAC stream
+    /// over plain HTTP goes through `relay` too, which repackages it as `audio/flac`. HTTPS goes
+    /// through the relay anyway, which repackages Ogg FLAC there as well.
+    async fn fetch_target(
+        &self,
+        stream_url: &str,
+        content_type: String,
+        relay: Option<&str>,
+    ) -> (String, String) {
+        let ogg_flac = relay.is_some()
+            && !is_https(stream_url)
+            && is_ogg_flac_stream(&self.http, stream_url).await;
+        if ogg_flac {
+            debug!(addr = %self.control_addr, "ogg flac stream relayed as flac");
+        }
+        let content_type = if ogg_flac {
+            "audio/flac".to_string()
+        } else {
+            content_type
+        };
+        (speaker_fetch_url(stream_url, relay, ogg_flac), content_type)
+    }
+
+    async fn starts_playing(&self) -> bool {
+        self.plays_within(self.wake.retry * 4).await
     }
 
     fn played(&self) -> Option<PlayedStream> {
@@ -428,12 +509,19 @@ impl SpeakerBackend for KefLegacy {
         } else {
             resolved.title
         };
+        let (url, content_type) = self
+            .fetch_target(
+                &resolved.stream_url,
+                resolved.content_type,
+                STREAM_RELAY.get().map(String::as_str),
+            )
+            .await;
         self.play_stream(&PlayedStream {
             audiopath: audiopath.to_string(),
             title,
             cover_url: resolved.cover_url.unwrap_or_default(),
-            url: speaker_fetch_url(&resolved.stream_url, STREAM_RELAY.get().map(String::as_str)),
-            content_type: resolved.content_type,
+            url,
+            content_type,
         })
         .await
     }
@@ -652,17 +740,22 @@ mod tests {
     fn https_streams_go_through_the_relay() {
         let relay = Some("http://10.0.0.2:7091");
         assert_eq!(
-            speaker_fetch_url("https://icecast.example.org/radio2-bb-mp3", relay),
-            "http://10.0.0.2:7091/cors-proxy?url=https%3A%2F%2Ficecast.example.org%2Fradio2-bb-mp3&id=stream"
+            speaker_fetch_url("https://icecast.example.org/radio2-bb-mp3", relay, false),
+            "http://10.0.0.2:7091/cors-proxy/stream?url=https%3A%2F%2Ficecast.example.org%2Fradio2-bb-mp3"
         );
         assert_eq!(
-            speaker_fetch_url("http://icecast.example.org/live.mp3", relay),
+            speaker_fetch_url("http://icecast.example.org/live.mp3", relay, false),
             "http://icecast.example.org/live.mp3",
             "plain HTTP is fetched directly"
         );
         assert_eq!(
-            speaker_fetch_url("https://icecast.example.org/x", None),
+            speaker_fetch_url("https://icecast.example.org/x", None, false),
             "https://icecast.example.org/x"
+        );
+        assert_eq!(
+            speaker_fetch_url("http://stream.example.org/flac", relay, true),
+            "http://10.0.0.2:7091/cors-proxy/stream?url=http%3A%2F%2Fstream.example.org%2Fflac",
+            "plain HTTP Ogg FLAC is relayed, to be repackaged"
         );
     }
 
@@ -682,6 +775,47 @@ mod tests {
 
     /// Local stand-ins for both APIs: a TCP control server holding a source and volume byte,
     /// and an HTTP AVTransport that records actions.
+    #[tokio::test]
+    async fn an_ogg_flac_station_goes_through_the_relay() {
+        use axum::{routing::get, Router};
+        let (ogg, _) = crate::ogg_flac::sample_stream();
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let station = Router::new()
+                .route("/flac", get(move || async move { ogg.clone() }))
+                .route("/mp3", get(|| async { b"ID3\x04\x00 mp3 frames".to_vec() }));
+            axum::serve(upstream, station).await.unwrap()
+        });
+        let backend = fake::serve(fake::Speaker::default()).await;
+        let relay = Some("http://10.0.0.2:7091");
+
+        let (url, content_type) = backend
+            .fetch_target(&format!("{base}/flac"), "audio/mpeg".into(), relay)
+            .await;
+        assert!(
+            url.starts_with("http://10.0.0.2:7091/cors-proxy/stream?url="),
+            "{url}"
+        );
+        assert!(
+            !url.contains('&'),
+            "the LSX drops what follows a '&': {url}"
+        );
+        assert_eq!(content_type, "audio/flac");
+
+        // Other streams over plain HTTP are fetched directly, as before.
+        let mp3 = format!("{base}/mp3");
+        let (url, content_type) = backend.fetch_target(&mp3, "audio/mpeg".into(), relay).await;
+        assert_eq!(
+            (url.as_str(), content_type.as_str()),
+            (mp3.as_str(), "audio/mpeg")
+        );
+        // No relay known: nothing to repackage through.
+        let flac = format!("{base}/flac");
+        let (url, _) = backend.fetch_target(&flac, String::new(), None).await;
+        assert_eq!(url, flac);
+    }
+
     mod fake {
         use super::*;
         use axum::{extract::State, http::HeaderMap, routing::post, Router};
@@ -942,10 +1076,14 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// Plays on a real LSX (wakes it): `KEF_LEGACY_LIVE=<ip> KEF_LEGACY_STREAM=<url> cargo test
-    /// live_kef_legacy -- --ignored --nocapture`
+    /// live_kef_legacy -- --ignored --nocapture`. With `KEF_LEGACY_RELAY=http://<host>:7091`
+    /// (a running audioserver) HTTPS and Ogg FLAC streams go through its relay.
     #[tokio::test]
     #[ignore = "needs a real KEF LSX on the LAN; starts playback"]
     async fn live_kef_legacy() {
+        if let Ok(relay) = std::env::var("KEF_LEGACY_RELAY") {
+            set_stream_relay(&relay);
+        }
         let host = std::env::var("KEF_LEGACY_LIVE").expect("KEF_LEGACY_LIVE=<ip>");
         let backend = KefLegacy::new(&host);
         let started = Instant::now();
