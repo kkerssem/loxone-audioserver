@@ -595,14 +595,14 @@ The phone running the Loxone app must reach `{public_host}:7091` (same constrain
 
 ### WebSocket reload events
 
-After login or logout the audioserver pushes (7091 and 7095):
+When Qobuz is switched on or off on the admin page (earlier: after a Qobuz login or logout) the audioserver pushes (7091 and 7095):
 
 - `reloadmusicapp_event`: `{ action: "useradd"|"userdel", cause: "spotify", reload: 1, user: "qobuz" }`
 - `service_changed_event`: `{ action: "serviceschanged" }`
 
 The UI listens for these and refetches `getservices`.
 
-**Implementation (removed Nov 2026):** `service_cfg_get_link()`, `oauth_http.rs`, `run_playback_bridge_supervisor()`. Today `servicecfg/*` answers empty `servicecfg_result` objects ([`retired_command_reply`](../src/remote/mod.rs)).
+Implementation: `IoEvent::ServicesChanged`, [`format_services_changed_events`](../src/remote/ws.rs). The login flow that sent them earlier (`service_cfg_get_link()`, `oauth_http.rs`, `run_playback_bridge_supervisor()`) was removed in Nov 2026. Today `servicecfg/*` answers empty `servicecfg_result` objects ([`retired_command_reply`](../src/remote/mod.rs)).
 
 ---
 
@@ -625,7 +625,7 @@ The UI listens for these and refetches `getservices`.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | One virtual Spotify entry for Qobuz (`user:"qobuz"`, no `email`) while a speaker that browses Qobuz is bound, else `[]` ([`qobuz::service_entry`](../src/qobuz.rs)). Same bridge pattern as Apple Music / Tidal in [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver). |
+| **Current** | One virtual Spotify entry for Qobuz (`user:"qobuz"`, no `email`) while a speaker that browses Qobuz is bound and Qobuz is not switched off on the admin page, else `[]` ([`qobuz::service_entry`](../src/qobuz.rs)). Same bridge pattern as Apple Music / Tidal in [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver). |
 | **Reference** | `spotifyServiceManager.listServiceEntries()` (real Spotify + bridge accounts) |
 | **UI scripts** | **Confirmed** — `Commands.SERVICES.GET` → `audio/cfg/getservices`; client runs `_createUidForService` (`uid = cmd + "/" + user`) |
 
@@ -640,9 +640,19 @@ The UI listens for these and refetches `getservices`.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | TuneIn presets and custom streams only |
+| **Current** | TuneIn (`cmd:"local"`, "TuneIn Presets") and custom streams; TuneIn is left out while it is switched off (admin Music tab, or `audio/cfg/tunein/disable`) |
 | **Reference** | `configHandlers.getRadios` |
 | **UI scripts** | **Confirmed** — `audio/cfg/getradios`; feature `DISABLE_RADIOS` |
+
+---
+
+### `audio/cfg/tunein/enable`, `audio/cfg/tunein/disable`
+
+| | |
+|--|--|
+| **Purpose** | Switch TuneIn on or off (`MediaEnum.Commands.SERVICES.RADIO`) |
+| **Response** | `enable_result` / `disable_result`: `[]` |
+| **Current** | Sets the same switch as the admin page's Music tab (`tunein_disabled`). Not seen sent by the UI bundles we have |
 
 ---
 

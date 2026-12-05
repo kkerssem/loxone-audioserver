@@ -234,6 +234,14 @@ pub struct ZoneConfigBody {
     /// picks one automatically (a Naim while one answers, else a KEF).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub qobuz_browse_speaker: Option<String>,
+    /// Qobuz switched off on the admin page: no service, menus or search in the Loxone App.
+    /// Saved Qobuz favorites, recents and the last played item still play.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub qobuz_disabled: bool,
+    /// TuneIn switched off on the admin page (or by `audio/cfg/tunein/disable`): no TuneIn in
+    /// the radio menu or search. Custom streams and saved stations still play.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tunein_disabled: bool,
 }
 
 /// Audioserver extension section of the persisted config.
@@ -285,6 +293,16 @@ impl ZoneConfigBody {
             })
             .unwrap_or_default()
             .normalized()
+    }
+
+    /// Whether TuneIn is offered in the radio menu and search (not switched off).
+    pub fn tunein_enabled() -> bool {
+        !Self::get().tunein_disabled
+    }
+
+    /// Whether the Qobuz service is offered (not switched off).
+    pub fn qobuz_enabled() -> bool {
+        !Self::get().qobuz_disabled
     }
 
     pub fn ensure_player_stub(&mut self, player_id: usize) -> &mut PlayerMapping {

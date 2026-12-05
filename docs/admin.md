@@ -13,7 +13,8 @@ Code: [`src/admin/`](../src/admin/) (router, handlers, embedded [`page.html`](..
 | Tab | Shows / does |
 |-----|--------------|
 | **General** | Name, serial, version (and commit), uptime, hostname, address, Miniserver serial and whether it is paired, when the Miniserver last sent its configuration (this run), whether the page has a login, and the same problem list as the App's Diagnosis |
-| **Zones** | Per Loxone zone: what plays, a **speaker** list (discovered speakers, those not used by a zone first; or a manual address and type for a speaker mDNS cannot see), and a **Cast device** list for radio. **Save** applies it at once: the speaker poll is rebound, and Cast radio playing on a device the zone no longer uses is stopped. Below the zones, **Qobuz browsing** picks the speaker the Loxone App's Qobuz menus and search come from: Automatic, or a Naim or KEF W2 speaker a zone uses |
+| **Zones** | Per Loxone zone: what plays, a **speaker** list (discovered speakers, those not used by a zone first; or a manual address and type for a speaker mDNS cannot see), and a **Cast device** list for radio. **Save** applies it at once: the speaker poll is rebound, and Cast radio playing on a device the zone no longer uses is stopped. |
+| **Music** | The music services the Loxone App offers, each with an on/off switch and its own Save. **Qobuz**: on/off, and the speaker its menus and search come from (Automatic, or a Naim or KEF W2 speaker a zone uses), with which speaker browses now. **TuneIn**: on/off. A short list of what is not supported (Spotify is Connect-only on the speakers; TIDAL, Deezer, Amazon Music and HIGHRESAUDIO are on KEF W2 speakers through airable) |
 | **Network** | Interface, MAC, link, IP address, subnet mask, gateway and DNS as the audioserver sees them (from `/proc` and `/sys` on Linux; empty elsewhere), the ports in use, and every speaker and Cast device found with its address and zone. Read-only: the IP setup belongs to the router or container host |
 | **Actions** | Search for speakers and Cast devices; check for updates; show or download the last 2000 log lines; restart; unpair; factory reset |
 
@@ -26,15 +27,26 @@ Code: [`src/admin/`](../src/admin/) (router, handlers, embedded [`page.html`](..
 
 Restart, Unpair and Factory reset ask for confirmation in the page, and the API refuses them without `{"confirm": true}`.
 
+## Music services
+
+| Switched off | Hidden in the Loxone App | Still works |
+|--------------|--------------------------|-------------|
+| **Qobuz** (`qobuz_disabled`) | The Qobuz service (`getservices` answers `[]`), its menus, global search and "show more" lists | Room favorites, recents and the last played item of Qobuz items (they play on the zone's speaker) |
+| **TuneIn** (`tunein_disabled`) | "TuneIn Presets" in the Radio menu (`getradios`), TuneIn browse folders, the station part of search | Custom streams (menu and search), saved TuneIn room favorites and the last played station |
+
+Switching Qobuz pushes `reloadmusicapp_event` + `service_changed_event` (cause `spotify`) on 7091 and 7095, so an open App reloads its music services at once. For TuneIn no such event is known: the App shows the change when it next connects or reopens the Radio menu. The App's own `audio/cfg/tunein/enable|disable` set the same TuneIn switch.
+
+TuneIn account presets are not offered: TuneIn's presets call (`Browse.ashx?c=presets&username=…`) answers HTTP 403 without a TuneIn partner id, and the audioserver does not have one of its own.
+
 ## API
 
 JSON over HTTP, relative to the page (`/` or `/admin/`). Every change goes through the coordinator as an `IoCommand`.
 
 | Route | Purpose |
 |-------|---------|
-| `GET api/status` | `audioserver`, `miniserver`, `bindings` (per zone: `speaker_id`, `speaker_host`, `speaker_kind`, `cast_device_id`), `qobuz_browse_speaker` (the setting) and `diagnosis` (the `audio/cfg/diagnosis` report) |
+| `GET api/status` | `audioserver`, `miniserver`, `bindings` (per zone: `speaker_id`, `speaker_host`, `speaker_kind`, `cast_device_id`), `music` (`qobuz_enabled`, `tunein_enabled`, `qobuz_browse_speaker`) and `diagnosis` (the `audio/cfg/diagnosis` report) |
 | `PUT api/zones/{player_id}` | Body: the four binding fields; an empty value clears it. `400` with a reason for an unknown zone, an unknown speaker type, or an address without a type. Answers with the new status |
-| `PUT api/qobuz-browse-speaker` | Body `{"speaker_id": "<id>"}`; empty for automatic. `400` for a speaker no zone uses or one that cannot browse Qobuz. Answers with the new status |
+| `PUT api/music` | Body `{"qobuz_enabled": bool, "tunein_enabled": bool, "qobuz_browse_speaker": "<id>"}`; absent fields stay as they are, an empty speaker means automatic. `400` for a speaker no zone uses or one that cannot browse Qobuz. Answers with the new status |
 | `POST api/rescan` | Browse speakers and Cast devices (about 3 s); answers with the new status |
 | `GET api/network` | Interface, address and ports |
 | `GET api/update` | `state`: `up_to_date`, `available` or `unknown` |

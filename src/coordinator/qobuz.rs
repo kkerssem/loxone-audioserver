@@ -58,10 +58,14 @@ pub(crate) fn browse_speaker(
         .map(|(id, backend)| (id, backend, how))
 }
 
-/// The backend of [`browse_speaker`] for the speaker chosen in the config.
+/// The backend of [`browse_speaker`] for the speaker chosen in the config; `None` while Qobuz
+/// is switched off, which hides the service and empties its menus and search.
 pub(crate) fn browse_backend(manager: &SpeakerManager) -> Option<Arc<dyn SpeakerBackend>> {
-    let chosen = crate::config::ZoneConfig::get().qobuz_browse_speaker;
-    browse_speaker(manager, chosen.as_deref()).map(|(_, backend, _)| backend)
+    let config = crate::config::ZoneConfig::get();
+    if config.qobuz_disabled {
+        return None;
+    }
+    browse_speaker(manager, config.qobuz_browse_speaker.as_deref()).map(|(_, backend, _)| backend)
 }
 
 fn empty(folder_id: &str, name: &str, start: usize) -> BrowseResult {
@@ -506,6 +510,20 @@ mod tests {
                 .unwrap();
         }
         manager
+    }
+
+    #[tokio::test]
+    async fn qobuz_switched_off_has_no_browse_speaker() {
+        let manager = naim_and_kef(SpeakerPower::On, SpeakerPower::On).await;
+        let _config = crate::config::AudioserverConfigFile::lock_for_test();
+        assert!(browse_backend(&manager).is_some());
+        crate::config::ZoneConfig::update(|cfg| {
+            cfg.qobuz_disabled = true;
+            Ok(())
+        })
+        .unwrap();
+        // No browse speaker: no service in getservices, empty menus and search.
+        assert!(browse_backend(&manager).is_none());
     }
 
     #[tokio::test]

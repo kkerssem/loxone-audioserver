@@ -28,13 +28,29 @@ pub(crate) struct DiagnosisReport {
     /// Everything below that needs attention, one line each; empty when all is well.
     problems: Vec<String>,
     zones: Vec<ZoneReport>,
-    /// The speaker the Qobuz service is browsed through; absent when none can.
+    /// Music services switched on or off on the admin page.
+    services: ServicesInfo,
+    /// The speaker the Qobuz service is browsed through; absent when none can or Qobuz is off.
     #[serde(skip_serializing_if = "Option::is_none")]
     qobuz_browsing: Option<QobuzBrowsing>,
     /// Speakers found on the network that no zone controls.
     unbound_speakers: Vec<SpeakerReport>,
     /// Cast devices found by the last browse.
     cast_devices: Vec<CastDeviceReport>,
+}
+
+#[derive(Debug, Serialize)]
+struct ServicesInfo {
+    qobuz: &'static str,
+    tunein: &'static str,
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -273,6 +289,13 @@ pub(crate) fn gather(
         cast_devices: &known_cast_devices(),
         live: &live,
     });
+    report.services = ServicesInfo {
+        qobuz: on_off(!config.qobuz_disabled),
+        tunein: on_off(!config.tunein_disabled),
+    };
+    if config.qobuz_disabled {
+        return report;
+    }
     let chosen = config.qobuz_browse_speaker.as_deref();
     let name_of = |id: &str| {
         discovered
@@ -400,6 +423,10 @@ pub(crate) fn diagnosis_report(input: &DiagnosisInput) -> DiagnosisReport {
             },
         },
         problems,
+        services: ServicesInfo {
+            qobuz: "on",
+            tunein: "on",
+        },
         qobuz_browsing: None,
         zones,
         unbound_speakers,

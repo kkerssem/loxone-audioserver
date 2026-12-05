@@ -198,6 +198,20 @@ While a browsed item plays, `trackRoles.path` is the track (`qobuz:/track?id=…
 
 `player:volume` (`i32_`, 0–100). A muted speaker keeps its level; the Loxone App shows mute as volume 0, so raising the volume also writes `mute` false. Speakers report a new level a moment late: a second quick step must not start from the old reading.
 
+## Music services on the speakers
+
+What `getRows` shows (2026-12-05, read-only; the audioserver supports Qobuz only):
+
+| Speaker | Path | Result |
+|---------|------|--------|
+| LS60 | `airable:` | Radio, Podcasts, TIDAL, Deezer, Qobuz, Amazon Music, HIGHRESAUDIO, Sony Select (`airable:https://<n>.airable.io/<service>`) |
+| LS60 | `ui:` | The KEF app's menu: Presets, Recently Played, airable Radio and Podcasts, the music services "via airable", Huawei HiMusic, … |
+| LS60, Mu-so | `spotify:` | Spotify Connect only: instructions, User, Resume Playback, Presets (empty), Log Out, library version. No catalogue to browse |
+| Mu-so | `tidal:` | HTTP 500 "User is not logged in!" (a TIDAL tree once logged in, presumably like `qobuz:`) |
+| Mu-so | `ui:`, `airable:` | HTTP 500 (do not exist) |
+
+Spotify can only be played on these speakers from the Spotify app (Connect). Browsing it from the audioserver would need Spotify's own Web API with a Spotify login, which the audioserver does not have.
+
 ## Qobuz on a KEF (airable)
 
 A KEF has no `qobuz:` tree (`getRows qobuz:` answers HTTP 500 "Node at path 'qobuz:' does not exist"). Its Qobuz is one of the airable services, with the speaker's own Qobuz login (LS60, 2026-12-05, read-only):
