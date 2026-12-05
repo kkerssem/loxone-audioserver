@@ -64,6 +64,7 @@ async fn serve(
         .route("/", any(ws_handler))
         .route("/api/image/{image_key}", get(image_handler))
         .route("/cors-proxy", get(cors_proxy_handler))
+        .route(STREAM_RELAY_PATH, get(stream_relay_handler))
         .route(
             "/audio/cfg/radios/coverurl/{id}",
             get(radio_cover_get).put(radio_cover_put),
@@ -204,11 +205,37 @@ fn proxy_fetch_url(url: &str, cache_bust: &str) -> String {
     format!("{url}{separator}_={}", urlencoding::encode(cache_bust))
 }
 
+/// Path of the audio stream relay: `?url=<encoded>` only. A KEF LSX drops what follows a `&`
+/// in the URL it is given, so `cors-proxy?url=…&id=stream` reached us without the `id`
+/// (2026-12-05).
+pub const STREAM_RELAY_PATH: &str = "/cors-proxy/stream";
+
+#[derive(Debug, serde::Deserialize)]
+struct StreamRelayQuery {
+    url: String,
+}
+
 #[axum::debug_handler]
 async fn cors_proxy_handler(
     Query(query): Query<CorsProxyQuery>,
     State(app_state): State<AppState>,
 ) -> Response {
+    let stream = query.id == crate::speaker::kef_legacy::STREAM_RELAY_ID;
+    relay(query.url, query.id, stream, app_state).await
+}
+
+/// An audio stream for a speaker: answered the Icecast way, Ogg FLAC repackaged as FLAC.
+#[axum::debug_handler]
+async fn stream_relay_handler(
+    Query(query): Query<StreamRelayQuery>,
+    State(app_state): State<AppState>,
+) -> Response {
+    let id = crate::speaker::kef_legacy::STREAM_RELAY_ID.to_string();
+    relay(query.url, id, true, app_state).await
+}
+
+async fn relay(url: String, id: String, stream: bool, app_state: AppState) -> Response {
+    let query = CorsProxyQuery { url, id };
     if query.url.is_empty() || !is_allowed_proxy_url(&query.url) {
         return cors_error_response(StatusCode::BAD_REQUEST);
     }
@@ -219,7 +246,7 @@ async fn cors_proxy_handler(
     };
     let fetch_url = proxy_fetch_url(&query.url, &cache_bust);
     debug!(%fetch_url, "cors-proxy fetch");
-    let reqwest_response = match app_state.client.get(&fetch_url).send().await {
+    let mut reqwest_response = match app_state.client.get(&fetch_url).send().await {
         Ok(response) => response,
         Err(error) => {
             error!(error = %error, "cors-proxy request failed");
@@ -230,7 +257,22 @@ async fn cors_proxy_handler(
     if !status.is_success() {
         warn!(%status, %fetch_url, "cors-proxy upstream non-success");
     }
-    let stream = cache_bust == crate::speaker::kef_legacy::STREAM_RELAY_ID;
+    // A relayed audio stream's first bytes say whether it is Ogg FLAC, which is repackaged as
+    // plain FLAC (a KEF LSX plays only that).
+    let mut head = Vec::new();
+    if stream && status.is_success() {
+        while head.len() < STREAM_PROBE_BYTES {
+            match reqwest_response.chunk().await {
+                Ok(Some(chunk)) => head.extend_from_slice(&chunk),
+                Ok(None) => break,
+                Err(error) => {
+                    warn!(error = %error, "cors-proxy stream read failed");
+                    break;
+                }
+            }
+        }
+    }
+    let ogg_flac = crate::ogg_flac::is_ogg_flac(&head);
     let mut response_builder = Response::builder().status(status);
     if let Some(headers) = response_builder.headers_mut() {
         *headers = reqwest_response.headers().clone();
@@ -240,16 +282,36 @@ async fn cors_proxy_handler(
                 headers.insert(header::CONTENT_TYPE, ct.parse().unwrap());
             }
         }
+        if ogg_flac {
+            headers.insert(header::CONTENT_TYPE, "audio/flac".parse().unwrap());
+            // The repackaged body is shorter than the upstream's.
+            headers.remove(header::CONTENT_LENGTH);
+        }
     }
-    let mut response = response_builder
-        .body(Body::from_stream(reqwest_response.bytes_stream()))
-        .unwrap()
-        .into_response();
+    let body = {
+        use futures_util::StreamExt;
+        let upstream = futures_util::stream::once(async move { Ok(Bytes::from(head)) })
+            .chain(reqwest_response.bytes_stream());
+        if ogg_flac {
+            debug!(url = %query.url, "cors-proxy repackaging ogg flac as flac");
+            let mut converter = crate::ogg_flac::OggFlacToFlac::new();
+            Body::from_stream(upstream.map(move |chunk: Result<Bytes, reqwest::Error>| {
+                chunk.map(|bytes| Bytes::from(converter.push(&bytes)))
+            }))
+        } else {
+            Body::from_stream(upstream)
+        }
+    };
+    let mut response = response_builder.body(body).unwrap().into_response();
     if stream {
         relay_as_stream(&mut response);
     }
     response
 }
+
+/// Bytes of a relayed stream read before answering, to recognise Ogg FLAC (its first page is
+/// under 100 bytes).
+const STREAM_PROBE_BYTES: usize = 512;
 
 /// Answer a relayed audio stream the way Icecast does: HTTP/1.0, no length, the body ends when
 /// the connection closes. hyper otherwise sends a body of unknown length chunked, and a KEF LSX
@@ -656,11 +718,71 @@ pub fn format_roomfav_changed_event(playerid: usize, count: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{proxy_fetch_url, relay_as_stream, unmatched_http};
+    use super::{
+        cors_proxy_handler, proxy_fetch_url, relay_as_stream, unmatched_http, AppConfig, AppState,
+        Client,
+    };
     use axum::http::{HeaderMap, Method, StatusCode, Uri};
 
     /// What the speaker receives: a relayed stream is answered HTTP/1.0 without chunking and
     /// ends when the connection closes; anything else keeps hyper's chunked HTTP/1.1.
+    #[tokio::test]
+    async fn the_relay_repackages_ogg_flac_as_flac() {
+        use axum::{routing::get, Router};
+        let (ogg, flac) = crate::ogg_flac::sample_stream();
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let station = format!("http://{}/flac", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let route = Router::new().route(
+                "/flac",
+                get(move || {
+                    let ogg = ogg.clone();
+                    async move { ([("content-type", "application/ogg")], ogg) }
+                }),
+            );
+            axum::serve(upstream, route).await.unwrap()
+        });
+        let (from_roon, _) = tokio::sync::broadcast::channel(4);
+        let (from_api, _rx) = tokio::sync::mpsc::channel(4);
+        let state = AppState {
+            app_config: AppConfig::new("504F94000002".into(), None, None, None).unwrap(),
+            client: Client::new(),
+            from_roon,
+            from_api,
+        };
+        let app = Router::new()
+            .route("/cors-proxy", get(cors_proxy_handler))
+            .route(super::STREAM_RELAY_PATH, get(super::stream_relay_handler))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let get_via = |id: &str| {
+            let url = format!(
+                "http://{addr}/cors-proxy?url={}&id={id}",
+                urlencoding::encode(&station)
+            );
+            async move { reqwest::get(url).await.unwrap() }
+        };
+        // What the LSX is given: the stream path, `url` only (it drops what follows a '&').
+        let relayed = reqwest::get(format!(
+            "http://{addr}{}?url={}",
+            super::STREAM_RELAY_PATH,
+            urlencoding::encode(&station)
+        ))
+        .await
+        .unwrap();
+        assert_eq!(relayed.version(), reqwest::Version::HTTP_10);
+        assert_eq!(relayed.headers()["content-type"], "audio/flac");
+        assert_eq!(relayed.bytes().await.unwrap().to_vec(), flac);
+
+        // Not an audio stream relay (a cover): passed on as it is.
+        let plain = get_via("cover").await;
+        assert_eq!(plain.headers()["content-type"], "application/ogg");
+        assert!(plain.bytes().await.unwrap().starts_with(b"OggS"));
+    }
+
     #[tokio::test]
     async fn a_relayed_stream_is_sent_without_chunking() {
         use axum::{body::Body, response::Response, routing::get, Router};

@@ -21,6 +21,7 @@ mod loxone_config;
 mod loxone_wire;
 mod miniserver;
 mod net_util;
+mod ogg_flac;
 mod recents;
 mod remote;
 mod room_favs;

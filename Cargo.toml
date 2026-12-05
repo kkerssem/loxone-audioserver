@@ -9,6 +9,8 @@ base64 = "0.23"
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws", "macros"] }
 urlencoding = "2"
+# Stream adapters for the 7091 relay (already a dependency of axum and reqwest).
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive", "env"] }
 mdns-sd = "0.21"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "rustls", "stream"] }

@@ -97,6 +97,7 @@ http://<audioserver-host>:7091/cors-proxy?url=<encoded-https-url>&id=<album>
 - **Host** must be this daemon’s reachable address (`AppConfig.public_host`), **not** Miniserver `config.ip` from `state.json` (that field is the Miniserver address).
 - At `serve` startup: auto-detect LAN IPv4, or override with `--public-host <host-or-ip>`.
 - HTTP handler: `GET /cors-proxy` on port **7091** (same axum server as WebSocket). Fetches the upstream URL server-side and returns bytes with `Access-Control-Allow-Origin: *`.
+- Audio streams for a KEF LSX use `GET /cors-proxy/stream?url=<encoded>` (one parameter: the LSX drops what follows a `&`): answered as HTTP/1.0 without chunking, with Ogg FLAC repackaged as plain FLAC. See [speakers/kef-legacy.md](speakers/kef-legacy.md).
 
 ---
 

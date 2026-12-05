@@ -19,7 +19,7 @@ mod ws;
 
 pub use ws::{
     format_customurl_changed_event, format_roomfav_changed_event, format_services_changed_events,
-    start,
+    start, STREAM_RELAY_PATH,
 };
 
 pub use router::getqueue_router;
