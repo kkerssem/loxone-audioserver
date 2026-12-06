@@ -15,8 +15,6 @@ use tracing::{debug, info, warn};
 
 use super::binding::ZoneSpeakerTarget;
 use super::discovery::{browse_speakers, DiscoveredSpeaker};
-use crate::player_state::Mode;
-
 use super::{
     connect_backend, SpeakerBackend, SpeakerCommand, SpeakerKind, SpeakerPower, SpeakerStatus,
 };
@@ -99,39 +97,6 @@ struct ZoneShared {
 /// How long a queued volume counts as the speaker's volume. Speakers report a change a moment
 /// late; a quick second step must not start from the old level and get lost.
 pub(crate) const VOLUME_SETTLE: Duration = Duration::from_secs(3);
-
-/// Longest a back-skip restart is shown before the speaker reports it: see [`TrackRestart`].
-const TRACK_RESTART_SETTLE: Duration = Duration::from_secs(3);
-
-/// A track restarted by "back", while the speaker still reports where it was: polls that show
-/// the same track at or past that position are stale, and show the time since the skip instead.
-struct TrackRestart {
-    at: Instant,
-    title: String,
-    duration_s: u32,
-    from_s: i64,
-}
-
-impl TrackRestart {
-    /// Only a track (not live radio) past its first seconds: "back" earlier goes to the
-    /// previous track on most speakers, and the old position is near 0:00 anyway.
-    fn after_back(last: &SpeakerStatus) -> Option<Self> {
-        (last.mode.is_some() && !last.live && last.duration_s > 0 && last.position_s > 2).then(
-            || Self {
-                at: Instant::now(),
-                title: last.title.clone(),
-                duration_s: last.duration_s,
-                from_s: last.position_s,
-            },
-        )
-    }
-
-    fn is_stale(&self, status: &SpeakerStatus) -> bool {
-        status.title == self.title
-            && status.duration_s == self.duration_s
-            && status.position_s >= self.from_s
-    }
-}
 
 struct ZoneSpeaker {
     target: ZoneSpeakerTarget,
@@ -266,7 +231,6 @@ impl SpeakerManager {
                 timing: self.timing,
                 failures: 0,
                 fast_until: None,
-                restart: None,
             }
             .run(command_rx),
         );
@@ -408,8 +372,6 @@ struct ZoneTask {
     timing: PollTiming,
     failures: u32,
     fast_until: Option<Instant>,
-    /// The track "back" restarted, until the speaker reports it.
-    restart: Option<TrackRestart>,
 }
 
 /// Volume steps already waiting behind `command` replace it: only the last level matters, and
@@ -469,9 +431,8 @@ impl ZoneTask {
         let polled = tokio::time::timeout(self.timing.request_timeout, self.backend.status()).await;
         let player_id = self.player_id;
         let status = match polled {
-            Ok(Ok(mut status)) => {
+            Ok(Ok(status)) => {
                 self.failures = 0;
-                self.hold_restart(&mut status);
                 status
             }
             failed => {
@@ -516,8 +477,6 @@ impl ZoneTask {
 
     /// Run a command; returns whether it already polled the speaker afterwards.
     async fn execute(&mut self, command: SpeakerCommand) -> bool {
-        // A seek or any other command after "back" decides the position itself.
-        self.restart = None;
         // A backend may need longer than a poll (e.g. a speaker whose server stalls); cancelling
         // a command early can leave it half done on the speaker.
         let timeout = self
@@ -561,14 +520,9 @@ impl ZoneTask {
                 self.poll().await;
                 true
             }
-            // "Back" restarts the track: show 0:00 at once, not when the speaker catches up.
-            Ok(()) if command == SpeakerCommand::Skip(false) => {
-                self.restart = self
-                    .shared
-                    .last
-                    .lock()
-                    .ok()
-                    .and_then(|last| last.as_ref().and_then(TrackRestart::after_back));
+            // A skip changes the track or restarts it: show the new position at once, then
+            // poll fast for the rest (cover, duration).
+            Ok(()) if matches!(command, SpeakerCommand::Skip(_)) => {
                 self.fast_until = Some(Instant::now() + self.timing.after_command_window);
                 self.poll().await;
                 true
@@ -581,25 +535,6 @@ impl ZoneTask {
                 }
                 false
             }
-        }
-    }
-
-    /// While a poll still shows the track "back" restarted where it was, report the time since
-    /// the skip (0:00 unless playing), until the speaker catches up or
-    /// [`TRACK_RESTART_SETTLE`] passes.
-    fn hold_restart(&mut self, status: &mut SpeakerStatus) {
-        let Some(restart) = &self.restart else {
-            return;
-        };
-        let since = restart.at.elapsed();
-        if since < TRACK_RESTART_SETTLE && restart.is_stale(status) {
-            status.position_s = if status.mode == Some(Mode::Play) {
-                since.as_secs() as i64
-            } else {
-                0
-            };
-        } else {
-            self.restart = None;
         }
     }
 
@@ -944,90 +879,28 @@ mod tests {
         assert_eq!(fake.commands(), vec![SpeakerCommand::Seek(95)]);
     }
 
-    fn mid_track() -> SpeakerStatus {
-        SpeakerStatus {
+    #[tokio::test]
+    async fn a_skip_reports_the_new_position_at_once() {
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
             mode: Some(Mode::Play),
-            title: "Hey Jude".into(),
             duration_s: 240,
             position_s: 80,
             ..Default::default()
-        }
-    }
-
-    // Paused time: the hold window is measured on tokio's clock, not the CI machine's.
-    #[tokio::test(start_paused = true)]
-    async fn back_shows_the_track_from_its_start_until_the_speaker_catches_up() {
-        let fake = FakeSpeaker::with_status(mid_track());
-        let (mut manager, mut rx) = manager_with(&fake, fast());
+        });
+        // Slow polling: only the poll right after the skip can report it in time.
+        let timing = PollTiming {
+            playing: Duration::from_secs(60),
+            idle: Duration::from_secs(60),
+            ..fast()
+        };
+        let (mut manager, mut rx) = manager_with(&fake, timing);
         manager.sync(&[target(3, "naim")]);
         next_status(&mut rx).await;
 
-        // The fake keeps reporting 80 s, like a speaker that has not caught up yet.
+        fake.status.lock().unwrap().position_s = 0;
         manager.command(3, SpeakerCommand::Skip(false)).unwrap();
         status_matching(&mut rx, |s| s.position_s == 0).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        assert_eq!(manager.last_status(3).unwrap().position_s, 0, "still held");
-
-        // Once the speaker reports the restarted track, its positions count again.
-        fake.status.lock().unwrap().position_s = 1;
-        status_matching(&mut rx, |s| s.position_s == 1).await;
-        fake.status.lock().unwrap().position_s = 50;
-        status_matching(&mut rx, |s| s.position_s == 50).await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_seek_after_back_is_not_held() {
-        let fake = FakeSpeaker::with_status(mid_track());
-        let (mut manager, mut rx) = manager_with(&fake, fast());
-        manager.sync(&[target(3, "naim")]);
-        next_status(&mut rx).await;
-
-        manager.command(3, SpeakerCommand::Skip(false)).unwrap();
-        status_matching(&mut rx, |s| s.position_s == 0).await;
-        manager.command(3, SpeakerCommand::Seek(95)).unwrap();
-        status_matching(&mut rx, |s| s.position_s == 95).await;
-    }
-
-    #[test]
-    fn only_back_within_a_track_with_the_same_track_reported_is_held() {
-        assert!(TrackRestart::after_back(&mid_track()).is_some());
-        let early = SpeakerStatus {
-            position_s: 2,
-            ..mid_track()
-        };
-        let radio = SpeakerStatus {
-            live: true,
-            ..mid_track()
-        };
-        let no_length = SpeakerStatus {
-            duration_s: 0,
-            ..mid_track()
-        };
-        let stopped = SpeakerStatus {
-            mode: None,
-            ..mid_track()
-        };
-        for status in [early, radio, no_length, stopped] {
-            assert!(TrackRestart::after_back(&status).is_none(), "{status:?}");
-        }
-
-        let restart = TrackRestart::after_back(&mid_track()).unwrap();
-        assert!(restart.is_stale(&mid_track()));
-        let later = SpeakerStatus {
-            position_s: 81,
-            ..mid_track()
-        };
-        assert!(restart.is_stale(&later));
-        let restarted = SpeakerStatus {
-            position_s: 0,
-            ..mid_track()
-        };
-        assert!(!restart.is_stale(&restarted));
-        let previous_track = SpeakerStatus {
-            title: "Let It Be".into(),
-            ..mid_track()
-        };
-        assert!(!restart.is_stale(&previous_track));
+        assert_eq!(fake.commands(), vec![SpeakerCommand::Skip(false)]);
     }
 
     #[tokio::test]
