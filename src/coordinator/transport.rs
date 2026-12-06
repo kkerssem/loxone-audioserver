@@ -22,7 +22,7 @@ use super::{apply_zone_update, cast};
 use crate::remote::IoEvent;
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn handle_transport(
+pub(crate) fn handle_transport(
     cmd: IoCommand,
     zones: &[ZoneDescriptor],
     audioserver_serial: &str,
@@ -41,8 +41,8 @@ pub(crate) async fn handle_transport(
             if speaker_plays_radio(playerid, speaker_manager) {
                 // The speaker plays the station on its UPnP renderer (Cast is only the fallback):
                 // its polls show it.
-                if cast_manager.zone_is_radio(playerid.0) {
-                    cast_manager.stop_zone(playerid).await.ok();
+                let cast_stopped = cast_manager.stop_zone(playerid);
+                if cast_stopped.is_some() {
                     cast::release_cast_zone(
                         playerid,
                         registry,
@@ -52,22 +52,21 @@ pub(crate) async fn handle_transport(
                         events,
                     );
                 }
-                let media = serde_json::json!({ "audiopath": opts.id });
-                speaker_manager
-                    .command(playerid.0, SpeakerCommand::PlayStation(Arc::new(media)))?;
+                let play = SpeakerCommand::PlayStation(Arc::new(
+                    serde_json::json!({ "audiopath": opts.id }),
+                ));
+                // Started once our Cast session has let go of the speaker, or the late stop
+                // interrupts the station.
+                match cast_stopped {
+                    Some(stopped) => {
+                        speaker_manager.command_after(playerid.0, vec![play], stopped.wait())?
+                    }
+                    None => speaker_manager.command(playerid.0, play)?,
+                }
                 return Ok(());
             }
-            return play_cast_radio(
-                playerid,
-                &opts.id,
-                zones,
-                audioserver_serial,
-                events,
-                cover_proxy_base,
-                cast_manager,
-                registry,
-            )
-            .await;
+            play_cast_radio(playerid, &opts.id, cast_manager, registry);
+            return Ok(());
         }
         // Only radio can be started from Loxone. Ignore anything else (e.g. a legacy
         // `qobuz:` room favourite) and leave any running radio session untouched.
@@ -80,39 +79,10 @@ pub(crate) async fn handle_transport(
     }
 
     if cast_manager.zone_is_radio(playerid.0) {
+        // Queued on the zone's Cast session task; a failure there ends the session.
         match &cmd {
-            IoCommand::Pause(_) => {
-                if let Err(e) = cast_manager.transport_pause(playerid).await {
-                    cast::reset_cast_zone_on_failure(
-                        playerid,
-                        "pause",
-                        &e,
-                        cast_manager,
-                        registry,
-                        zones,
-                        audioserver_serial,
-                        cover_proxy_base,
-                        events,
-                    );
-                    return Ok(());
-                }
-            }
-            IoCommand::Play(_, None) => {
-                if let Err(e) = cast_manager.transport_play(playerid).await {
-                    cast::reset_cast_zone_on_failure(
-                        playerid,
-                        "play",
-                        &e,
-                        cast_manager,
-                        registry,
-                        zones,
-                        audioserver_serial,
-                        cover_proxy_base,
-                        events,
-                    );
-                    return Ok(());
-                }
-            }
+            IoCommand::Pause(_) => cast_manager.transport_pause(playerid),
+            IoCommand::Play(_, None) => cast_manager.transport_play(playerid),
             IoCommand::Volume(_, step) => {
                 let level = match step {
                     VolumeStep::Absolute(l) => *l as u8,
@@ -136,20 +106,7 @@ pub(crate) async fn handle_transport(
                 if let Err(e) = zone_volume::set_level(playerid, level) {
                     warn!(player_id = playerid.0, error = %e, "failed to persist cast volume");
                 }
-                if let Err(e) = cast_manager.transport_volume(playerid, level).await {
-                    cast::reset_cast_zone_on_failure(
-                        playerid,
-                        "volume",
-                        &e,
-                        cast_manager,
-                        registry,
-                        zones,
-                        audioserver_serial,
-                        cover_proxy_base,
-                        events,
-                    );
-                    return Ok(());
-                }
+                cast_manager.transport_volume(playerid, level);
             }
             _ => {}
         }
@@ -197,63 +154,32 @@ pub(crate) async fn handle_transport(
     Ok(())
 }
 
-/// Play a radio station on the zone's Cast device.
-#[allow(clippy::too_many_arguments)]
-async fn play_cast_radio(
+/// Start a radio station on the zone's Cast device. The start runs off the loop; its outcome
+/// comes back as `CastRemoteUpdate::Started`, which publishes the zone (or releases it again).
+fn play_cast_radio(
     playerid: Playerid,
     audiopath: &str,
-    zones: &[ZoneDescriptor],
-    audioserver_serial: &str,
-    events: &broadcast::Sender<IoEvent>,
-    cover_proxy_base: &str,
     cast_manager: &mut CastPlaybackManager,
     registry: &mut ZoneRegistry,
-) -> anyhow::Result<()> {
-    cast_manager.stop_zone(playerid).await.ok();
+) {
     let _ = registry.apply(ZoneUpdate::SetSource {
         player_id: playerid,
         source: PlaybackSource::CastRadio {
             station_id: audiopath.to_string(),
         },
     });
-    let zone_name = cast::zone_name_for(zones, playerid.0);
-    let state = match cast_manager.play_radio(playerid, audiopath, zones).await {
-        Ok(state) => state,
-        Err(e) => {
-            // Not playing after all: give the zone back, or the speaker's own playback would
-            // stay hidden behind a Cast session that never started.
-            cast::release_cast_zone(
-                playerid,
-                registry,
-                zones,
-                audioserver_serial,
-                cover_proxy_base,
-                events,
-            );
-            return Err(e);
-        }
-    };
-    cast::fanout_cast_radio_state(
-        registry,
-        state,
-        zone_name,
-        audioserver_serial,
-        cover_proxy_base,
-        events,
-    );
-    Ok(())
+    let volume = zone_volume::startup_volume(playerid);
+    if let Err(e) = zone_volume::set_level(playerid, volume) {
+        warn!(player_id = playerid.0, error = %e, "failed to persist cast volume");
+    }
+    cast_manager.start_radio(playerid, audiopath, volume);
 }
 
 /// The zone's speaker could not play a station over UPnP (an HLS stream, a renderer that did
 /// not start it): play it on the zone's Cast device instead, when it has one.
-#[allow(clippy::too_many_arguments)]
-pub(crate) async fn speaker_radio_failed(
+pub(crate) fn speaker_radio_failed(
     playerid: Playerid,
     audiopath: &str,
-    zones: &[ZoneDescriptor],
-    audioserver_serial: &str,
-    events: &broadcast::Sender<IoEvent>,
-    cover_proxy_base: &str,
     cast_manager: &mut CastPlaybackManager,
     registry: &mut ZoneRegistry,
 ) {
@@ -264,20 +190,7 @@ pub(crate) async fn speaker_radio_failed(
         player_id = playerid.0,
         "radio not played by the speaker; playing it through cast"
     );
-    if let Err(e) = play_cast_radio(
-        playerid,
-        audiopath,
-        zones,
-        audioserver_serial,
-        events,
-        cover_proxy_base,
-        cast_manager,
-        registry,
-    )
-    .await
-    {
-        warn!(player_id = playerid.0, error = %e, "cast radio fallback failed");
-    }
+    play_cast_radio(playerid, audiopath, cast_manager, registry);
 }
 
 fn zone_has_cast(playerid: Playerid) -> bool {
@@ -350,7 +263,6 @@ mod tests {
                     &speaker_manager,
                     registry,
                 )
-                .await
                 .unwrap();
             });
         });
@@ -414,8 +326,8 @@ mod tests {
 
     #[test]
     fn a_failed_cast_radio_play_gives_the_zone_back() {
-        // No cast_device_id: the Cast play fails, and the zone must not stay Cast-owned
-        // (that would hide the speaker's own playback).
+        // No cast_device_id: the Cast start fails off the loop, and its report must give the
+        // zone back (staying Cast-owned would hide the speaker's own playback).
         AudioserverConfigFile::with_test_cache(AudioserverConfigFile::default(), || {
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -424,11 +336,11 @@ mod tests {
             rt.block_on(async {
                 let (events, _rx) = broadcast::channel(8);
                 let mut registry = ZoneRegistry::new();
-                let (cast_tx, _cast_rx) = mpsc::channel(4);
+                let (cast_tx, mut cast_rx) = mpsc::channel(4);
                 let mut cast_manager = CastPlaybackManager::new(cast_tx);
                 let (speaker_tx, _speaker_rx) = mpsc::channel(4);
                 let speaker_manager = SpeakerManager::new(speaker_tx);
-                let result = handle_transport(
+                handle_transport(
                     radio_play(3, "radio://example.org/live"),
                     &[],
                     "504F94000002",
@@ -438,9 +350,39 @@ mod tests {
                     &speaker_manager,
                     &mut registry,
                 )
-                .await;
-                assert!(result.is_err());
+                .unwrap();
+                // The start is under way: the zone is ours until it reports.
+                assert!(registry.is_cast_owned(Playerid(3)));
+                assert!(cast_manager.zone_is_radio(3));
+
+                let update = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                    loop {
+                        match cast_rx.recv().await.unwrap() {
+                            update @ crate::cast::CastRemoteUpdate::Started { .. } => {
+                                return update
+                            }
+                            _ => continue,
+                        }
+                    }
+                })
+                .await
+                .unwrap();
+                assert!(matches!(
+                    update,
+                    crate::cast::CastRemoteUpdate::Started { result: Err(_), .. }
+                ));
+                cast::handle_cast_remote_update(
+                    update,
+                    &mut cast_manager,
+                    &mut registry,
+                    &[],
+                    &crate::loxone_config::LoxoneRuntimeState::default(),
+                    "504F94000002",
+                    "http://127.0.0.1:7091",
+                    &events,
+                );
                 assert!(!registry.is_cast_owned(Playerid(3)));
+                assert!(!cast_manager.zone_is_radio(3));
             });
         });
     }
@@ -506,7 +448,6 @@ mod tests {
             &manager,
             &mut registry,
         )
-        .await
         .unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             while fake_speaker.commands().is_empty() {

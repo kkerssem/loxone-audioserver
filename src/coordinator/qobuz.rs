@@ -298,8 +298,8 @@ pub(crate) async fn play_item(
             return;
         }
     };
-    if cast_manager.zone_is_radio(playerid.0) {
-        cast_manager.stop_zone(playerid).await.ok();
+    let cast_stopped = cast_manager.stop_zone(playerid);
+    if cast_stopped.is_some() {
         release_cast_zone(
             playerid,
             registry,
@@ -309,11 +309,16 @@ pub(crate) async fn play_item(
             events,
         );
     }
-    for command in commands {
-        if let Err(e) = manager.command(playerid.0, command) {
-            warn!(player_id = playerid.0, error = %e, "qobuz item not queued");
-            return;
-        }
+    // The speaker starts only once our Cast session has let go of it, or the late stop
+    // interrupts what it plays.
+    let queued = match cast_stopped {
+        Some(stopped) => manager.command_after(playerid.0, commands, stopped.wait()),
+        None => commands
+            .into_iter()
+            .try_for_each(|command| manager.command(playerid.0, command)),
+    };
+    if let Err(e) = queued {
+        warn!(player_id = playerid.0, error = %e, "qobuz item not queued");
     }
 }
 

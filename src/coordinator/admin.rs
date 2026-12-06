@@ -60,9 +60,9 @@ pub(crate) async fn set_zone_binding(
     let before = ZoneConfig::get().binding(player_id);
     ZoneConfig::set_binding(player_id, &binding).map_err(|e| e.to_string())?;
     sync_speakers(speakers, discovered);
-    if before.cast_device_id != binding.cast_device_id && cast_manager.zone_is_radio(player_id) {
-        let playerid = Playerid(player_id);
-        cast_manager.stop_zone(playerid).await.ok();
+    let playerid = Playerid(player_id);
+    if before.cast_device_id != binding.cast_device_id && cast_manager.stop_zone(playerid).is_some()
+    {
         release_cast_zone(
             playerid,
             registry,

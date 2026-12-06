@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::{
-    cast::{play_announcement, Announcement, CastPlaybackManager},
+    cast::{play_announcement, Announcement, CastDone, CastPlaybackManager},
     config::ZoneConfig,
     player_state::Playerid,
     remote::{IoCommand, PlayOpts},
@@ -146,25 +146,26 @@ impl VoiceMessages {
             }
         }
 
-        let radios: Vec<(Playerid, Option<StoppedRadio>)> = idle
-            .iter()
-            .map(|&player_id| (player_id, stopped_radio(cast_manager, player_id)))
-            .collect();
-        let radio_zones: Vec<Playerid> = radios
-            .iter()
-            .filter(|(_, radio)| radio.is_some())
-            .map(|(player_id, _)| *player_id)
-            .collect();
-        cast_manager.stop_zones(&radio_zones).await;
-
-        for (player_id, radio) in radios {
-            // While our Cast radio plays, the speaker's own player shows that stream: nothing
-            // of its own to keep.
-            let speaker = match radio {
-                Some(_) => None,
-                None => speaker_manager.backend(player_id.0),
+        let mut radio_zones = Vec::new();
+        for player_id in idle {
+            // While our Cast radio plays (or starts), the speaker's own player shows that
+            // stream: nothing of its own to keep. The radio is stopped in the background; the
+            // message waits for that before it takes the Cast device. Only a station that
+            // already played is restarted afterwards.
+            let radio = stopped_radio(cast_manager, player_id);
+            let (speaker, radio_stopped) = if cast_manager.zone_is_radio(player_id.0) {
+                radio_zones.push(player_id);
+                (None, cast_manager.stop_zone(player_id))
+            } else {
+                (speaker_manager.backend(player_id.0), None)
             };
-            spawn_job(player_id, job.clone(), speaker.clone(), self.done.clone());
+            spawn_job(
+                player_id,
+                job.clone(),
+                speaker.clone(),
+                radio_stopped,
+                self.done.clone(),
+            );
             self.zones.insert(
                 player_id.0,
                 ZoneVoice {
@@ -193,7 +194,7 @@ impl VoiceMessages {
         let zone = self.zones.get_mut(&done.player_id.0)?;
         zone.loaded |= done.loaded;
         if let Some(job) = zone.queue.pop_front() {
-            spawn_job(done.player_id, job, None, self.done.clone());
+            spawn_job(done.player_id, job, None, None, self.done.clone());
             return None;
         }
         let zone = self.zones.remove(&done.player_id.0)?;
@@ -234,6 +235,9 @@ impl VoiceMessages {
 }
 
 fn stopped_radio(cast_manager: &CastPlaybackManager, player_id: Playerid) -> Option<StoppedRadio> {
+    if cast_manager.is_starting(player_id.0) {
+        return None;
+    }
     cast_manager
         .radio_audiopath(player_id.0)
         .map(|station| StoppedRadio {
@@ -289,15 +293,20 @@ fn tts_minimum(player_id: Playerid) -> Option<u8> {
 }
 
 /// Play one message on a zone in the background. `interrupt` is the speaker to keep the
-/// playback of first (the zone's first message only).
+/// playback of first, `radio_stopped` our Cast radio being stopped for it (the zone's first
+/// message only).
 fn spawn_job(
     player_id: Playerid,
     job: Job,
     interrupt: Option<Arc<dyn SpeakerBackend>>,
+    radio_stopped: Option<CastDone>,
     done: mpsc::Sender<VoiceDone>,
 ) {
     tokio::spawn(async move {
         let id = player_id.0;
+        if let Some(radio_stopped) = radio_stopped {
+            radio_stopped.wait().await;
+        }
         if let Some(speaker) = interrupt {
             match speaker.interrupt().await {
                 Ok(resumable) => debug!(
@@ -513,6 +522,14 @@ mod tests {
             "no zone plays"
         );
         assert!(h.interruptions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_radio_still_starting_is_not_restarted_after_the_message() {
+        let (cast_tx, _cast_rx) = mpsc::channel(4);
+        let mut cast_manager = CastPlaybackManager::new(cast_tx);
+        cast_manager.start_radio(Playerid(4), "not a station", 30);
+        assert!(stopped_radio(&cast_manager, Playerid(4)).is_none());
     }
 
     #[test]
