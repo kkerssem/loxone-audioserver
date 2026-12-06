@@ -170,7 +170,7 @@ Playing (all via `play` + the row as `mediaRoles`, Mu-so 2026-11-18):
 | Row | Result |
 |-----|--------|
 | Album | Plays from track 1; [`/nowplaying?cmd=next`/`prev`](naim.md#nowplaying) move through the album |
-| Track inside an album | Plays that track only, as a one-track queue: `next` stays on it |
+| Track inside an album | Plays that track only, as a one-track queue: `next` stays on it. To start a list at a track, see [Starting a track inside a playlist](#starting-a-track-inside-a-playlist-kef-and-naim) |
 | Single track (e.g. favourite tracks) | Plays that track |
 
 These plays do not show up in the Naim play queue (`playlists:pq/getitems`).
@@ -242,14 +242,14 @@ The audioserver browses and plays Qobuz on a KEF by turning the `qobuz:/…` pat
 
 Verified on the LS60 (2026-12-05): a playlist played this way (`play` with `mediaRoles` `{"type":"container","containerPlayable":true,"path":"airable:…/id/qobuz/playlist/<id>"}`) starts its first track and reports it as playing, with `trackRoles.path` the track's airable path. A single track (`type: "audio"` with the airable `prePlayPath`, `contentPlayContextPath` and `playbackStateChangePath` above, without `resources`) plays too, and the speaker fills in its title and artist itself. Albums and artists are built the same way but not played yet. Live check: `STREAM800_QOBUZ=<host>:kef STREAM800_QOBUZ_ITEM=qobuz:album:<id> cargo test live_qobuz_play -- --ignored --nocapture`.
 
-### Starting a track inside a playlist (KEF)
+### Starting a track inside a playlist (KEF and Naim)
 
-Verified on the LS60 (2026-12-06), with a Qobuz playlist of 60 tracks:
+Verified on the LS60 and the Mu-so (2026-12-06), with the same Qobuz playlist of 60 tracks (on the Mu-so its path is `qobuz:/playlist?id=…`):
 
 | Request (`player:player/control`, `activate`) | Result |
 |------|--------|
 | `{"control":"play","mediaRoles":<track row>}` (a track row taken from the playlist) | Plays that track alone: `mediaRoles.path` becomes the track, and `next` answers HTTP 500 |
-| `{"control":"play","type":"itemInContainer","index":<n>,"mediaRoles":<playlist container>}` | Plays the playlist from position `n` (0-based); `next` / `previous` move through the playlist and `mediaRoles.path` stays the playlist. A `trackRoles` with the row at `n` is accepted but not needed |
+| `{"control":"play","type":"itemInContainer","index":<n>,"mediaRoles":<playlist container>}` | Plays the playlist from position `n` (0-based); `next` / `previous` (on a Naim [`/nowplaying?cmd=next\|prev`](naim.md#nowplaying)) move through the playlist and `mediaRoles.path` stays the playlist. A `trackRoles` with the row at `n` is accepted but not needed |
 
-The track rows' `context` is only a menu ("Add to Qobuz favorites", "Add to playlist"), and `contentPlayContextPath` points at the track alone, so neither says where the track sits in the list. `itemInContainer` is the form [go-kef-w2](https://github.com/hilli/go-kef-w2) uses to start its play queue (`playlists:pq/getitems`) at an index. Albums, and the same request on a Naim, are not tried yet. The audioserver uses it for a track tapped inside a Qobuz album or playlist in the Loxone App (`StartTrack`): it reads the few rows around the App's position to find the track's index, and plays the list from the start when the track is not there.
+The track rows' `context` is only a menu ("Add to Qobuz favorites", "Add to playlist"), and `contentPlayContextPath` points at the track alone, so neither says where the track sits in the list. `itemInContainer` is the form [go-kef-w2](https://github.com/hilli/go-kef-w2) uses to start its play queue (`playlists:pq/getitems`) at an index. Albums are not tried yet. The audioserver uses it on both for a track tapped inside a Qobuz album or playlist in the Loxone App (`StartTrack`): it reads the few rows around the App's position to find the track's index, and plays the list from the start when the track is not there.
 

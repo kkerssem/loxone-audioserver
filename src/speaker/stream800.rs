@@ -1221,16 +1221,20 @@ impl SpeakerBackend for Stream800 {
         Ok(())
     }
 
-    /// KEF: the album or playlist from the tapped track (`itemInContainer` at its index; LS60,
-    /// 2026-12-06). The Loxone App's position is checked against the speaker's list first, a
-    /// few rows around it; a track not found there plays the list from the start. A Naim plays
-    /// the list from the start.
+    /// The album or playlist from the tapped track: `itemInContainer` at its index (LS60 and
+    /// Mu-so, 2026-12-06). The Loxone App's position is checked against the speaker's list
+    /// first, a few rows around it; a track not found there plays the list from the start.
     async fn play_item_from(&self, media: &Value, start: &crate::qobuz::StartTrack) -> Result<()> {
-        if self.vendor != Vendor::Kef || !is_naim_qobuz(media) {
+        if !is_naim_qobuz(media) {
             return self.play_item(media).await;
         }
-        let base = self.airable_base().await?;
-        let container = crate::qobuz::kef_media(media, &base).context("not a qobuz item")?;
+        let container = match self.vendor {
+            Vendor::Kef => {
+                let base = self.airable_base().await?;
+                crate::qobuz::kef_media(media, &base).context("not a qobuz item")?
+            }
+            Vendor::Naim => media.clone(),
+        };
         let path = container["path"].as_str().unwrap_or_default();
         let index = match self.track_index(path, start).await {
             Ok(Some(index)) => index,
@@ -2353,12 +2357,44 @@ mod tests {
                 json!({"control": "play",
                        "mediaRoles": {"type": "container", "containerPlayable": true, "path": list}})
             );
-            // A Naim plays the list from the start.
-            let naim = Stream800::new(&addr, Vendor::Naim);
-            naim.play_item_from(&playlist, &start(105, 5))
+            // Anything but a Qobuz list plays as it is.
+            let other = json!({"path": "airable:x"});
+            speaker
+                .play_item_from(&other, &start(105, 5))
                 .await
                 .unwrap();
-            assert_eq!(last(), json!({"control": "play", "mediaRoles": playlist}));
+            assert_eq!(last(), json!({"control": "play", "mediaRoles": other}));
+        }
+
+        #[tokio::test]
+        async fn a_naim_starts_a_playlist_at_the_tapped_track() {
+            let list = "qobuz:/playlist?id=73";
+            let tracks: Vec<Value> = (0..12)
+                .map(|i| json!({"type": "audio", "path": format!("qobuz:/track?id={}", 100 + i)}))
+                .collect();
+            let (fake, router) = getdata_router(&fake_with(&[(
+                format!("rows:{list}").as_str(),
+                json!(tracks),
+            )]));
+            let addr = serve(
+                fake.clone(),
+                router
+                    .route("/api/getRows", get(get_rows))
+                    .route("/power", get(|| async { Json(json!({"system": "on"})) })),
+            )
+            .await;
+            let speaker = naim_on(&addr);
+            let playlist = json!({"type": "container", "path": list, "containerPlayable": true});
+            let start = crate::qobuz::StartTrack {
+                track: "qobuz:track:110".into(),
+                position: 10,
+            };
+            speaker.play_item_from(&playlist, &start).await.unwrap();
+            let writes = fake.writes.lock().unwrap().clone();
+            assert_eq!(
+                writes.last().unwrap()["value"],
+                json!({"control": "play", "type": "itemInContainer", "index": 10, "mediaRoles": playlist})
+            );
         }
 
         #[tokio::test]
