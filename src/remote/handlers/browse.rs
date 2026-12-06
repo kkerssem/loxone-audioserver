@@ -294,8 +294,13 @@ impl Api {
                 .unwrap_or(0)
         );
         // The App asks every provider in one command (`spotify@qobuz:…|tunein:…`) and shows
-        // each provider's own broadcast.
-        for spec in provider_spec.split('|').filter(|s| !s.is_empty()) {
+        // each provider's own broadcast. A spec with no provider in it still gets one search,
+        // so the App's ack is always followed by a broadcast.
+        let mut specs: Vec<&str> = provider_spec.split('|').filter(|s| !s.is_empty()).collect();
+        if specs.is_empty() {
+            specs.push(&provider_spec);
+        }
+        for spec in specs {
             self.spawn_global_search(spec.to_string(), query.clone(), unique.clone());
         }
         build_globalsearch_immediate(command, &unique)
@@ -328,7 +333,12 @@ impl Api {
                     String::new()
                 });
             if !broadcast.is_empty() {
-                debug!(provider_type, unique = %unique, broadcast, "globalsearch broadcast");
+                debug!(
+                    provider_type,
+                    unique = %unique,
+                    bytes = broadcast.len(),
+                    "globalsearch broadcast"
+                );
                 if outbound.send(Message::from(broadcast)).is_err() {
                     debug!("globalsearch broadcast dropped: client disconnected");
                 }

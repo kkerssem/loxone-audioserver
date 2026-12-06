@@ -851,6 +851,21 @@ mod tests {
         }
         types.sort();
         assert_eq!(types, ["spotify", "tunein"]);
+
+        // No provider in the spec: still one search, so the ack gets its broadcast.
+        send(&api, "audio/cfg/globalsearch/|/abbey").await;
+        match rx.recv().await {
+            Some(super::IoCommand::GlobalSearch {
+                provider_spec,
+                sender,
+                ..
+            }) => {
+                assert_eq!(provider_spec, "|");
+                let _ = sender.send(GlobalSearchResultBody::empty());
+            }
+            other => panic!("expected a global search, got {other:?}"),
+        }
+        assert!(out_rx.recv().await.is_some(), "a broadcast for the ack");
     }
 
     #[tokio::test]
