@@ -6,7 +6,7 @@ Reference for WebSocket traffic between the **Loxone app / Web UI** (remote cont
 
 Miniserver pairing (7095) is documented in [`miniserver-protocol.md`](miniserver-protocol.md).
 
-> **Qobuz Connect removed (Nov 2026), Qobuz back through the speaker:** sections below that describe Qobuz browse via the Qobuz API, `servicecfg` login and the queue panel document the earlier Qobuz Connect build. Today the virtual Spotify account comes back while a Naim speaker logged into Qobuz is bound, and browse and play go through that speaker: see [Qobuz through the speaker](#qobuz-through-the-speaker). `getavailableservices` returns `[]`, `getqueue` returns an empty queue, and `servicecfg/*`, `isfollowed`, `getplaylists2`, `playlist/play` and `queue/play|remove|move` return empty stubs. Radio, room favorites, EQ and transport sections still apply.
+> **Qobuz goes through the speaker:** the Qobuz Connect controller (Qobuz API browse, `servicecfg` login, an audioserver queue) was removed in November 2026. Qobuz is now browsed and played through a Naim or KEF W2 speaker logged into Qobuz in its own app, shown in the App as a virtual Spotify account: see [Qobuz through the speaker](#qobuz-through-the-speaker). The audioserver has no Qobuz login and no queue of its own: `getavailableservices` returns `[]`, `getqueue` an empty queue, and `servicecfg/*`, `isfollowed`, `getplaylists2`, `playlist/play` and `queue/play|remove|move` are answered with stubs so the App does not error. Transport goes to the zone's speaker; radio plays on the speaker's UPnP renderer or through Cast ([radio-cast.md](radio-cast.md)).
 
 **Dual-path caveat:** This document reflects [`trace.txt`](../reference/loxone-ui/trace.txt) (7091 bootstrap and browse). In a captured session with Loxone mobile + desktop, **7091 and 7095 were both active** — not either/or. Full matrix: [traffic-paths.md](traffic-paths.md). Play/skip on **7095**: [miniserver-protocol.md — Zone transport](miniserver-protocol.md#zone-transport-commands-7095).
 
@@ -155,7 +155,7 @@ Envelope: `{ "audio_event": [ PlayerState, … ] }`. Uses [`connected_idle_state
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | `push_initial_audio_events` → `fetch_connect_player_states` (live per zone, idle fallback); coordinator broadcasts. Radio zones use [`CastPlaybackManager`](../src/cast/manager.rs) in `Status` / `getplayersdetails`, not only the Qobuz bridge. |
+| **Current** | `push_initial_audio_events` → `fetch_connect_player_states` (live per zone, idle fallback); coordinator broadcasts. Zones with a speaker show its polled status; Cast radio zones use [`CastPlaybackManager`](../src/cast/manager.rs) in `Status` / `getplayersdetails`. |
 | **Reference** | Zone notifier → `audio_event` |
 | **UI scripts** | **Inferred** — UI subscribes to WS pushes (no literal `audio_event` in `controls1.js`) |
 
@@ -254,7 +254,7 @@ Zone rows (and favorites) are **pruned** when Loxone Config `setconfig` no longe
 
 | | |
 |--|--|
-| **Purpose** | Play a saved room favorite (TuneIn/custom → Cast; Qobuz → Connect) |
+| **Purpose** | Play a saved room favorite: radio on the zone's speaker (UPnP) or through Cast; a Qobuz item on the zone's speaker; a favorite saved from the speaker's own app on that speaker |
 | **Response** | `roomfav_result`: `[{ playerid, playing_slot }]` |
 
 Also: `roomfav/delete`, `roomfav/save/` (from live status), `roomfav/savepath/{*audiopath}`.
@@ -268,11 +268,11 @@ Also: `roomfav/delete`, `roomfav/save/` (from live status), `roomfav/savepath/{*
 | **Purpose** | **Recently played** browse list (media folder “Recently Played”) — **not** a replacement for [`audio/{id}/status`](#zone-transport) |
 | **Response** | `recent_result`: `{ "ts": <unix>, "items": [ RecentItem, … ] }` |
 
-Each `RecentItem` includes `audiopath`, `coverurl`, `title`, `artist`, `album`, `service` (`"spotify"` for Qobuz bridge compat), `serviceType` (`3`), `type` (`2` = track), `owner` / `owner_id` (`"qobuz"`).
+Each `RecentItem` includes `audiopath`, `coverurl`, `title`, `artist`, `album`, `service` (`"spotify"`: the virtual Qobuz account), `serviceType` (`3`), `type` (`2` = track), `owner` / `owner_id` (`"qobuz"`).
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | [`recents.rs`](../src/recents.rs): JSON store `recents/{playerid}.json` (max 5, dedupe by `audiopath`). Records when a zone starts a **new** recordable audiopath; nothing records since the Qobuz controller was removed, so lists only hold earlier entries. Optional `{start}` slices `items`. |
+| **Current** | [`recents.rs`](../src/recents.rs): JSON store `recents/{playerid}.json` (max 5, dedupe by `audiopath`). Records when a zone starts a **new** Qobuz track (`audiopath` `qobuz:track:<id>`, playing or paused, with a title), as a speaker playing Qobuz reports it. Optional `{start}` slices `items`. |
 | **Reference** | `zoneHandlers.audioRecent` → `RecentsManager` |
 | **UI scripts** | **Confirmed** — `GetRecentPlayedScheme` in `comps.js`; called at bootstrap (often twice per zone). Live zone state remains `audio_event` / `status`. |
 
@@ -289,7 +289,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | Fixed map matching trace; includes `qobuz: ["track", "album", "artist", "playlist"]` when logged in |
+| **Current** | `spotify@qobuz: ["track", "album", "artist", "playlist"]` unless Qobuz is switched off on the admin page; `tunein: ["station", "custom"]` (`["custom"]` while TuneIn is off) |
 | **Reference** | `contentManager.globalSearchDescribe` |
 | **UI scripts** | **Confirmed** — `audio/cfg/globalsearch/describe` and `audio/cfg/globalsearch/` prefix |
 
@@ -347,12 +347,12 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 | Field | Notes |
 |-------|--------|
-| `result.user` | Virtual Spotify account id (`qobuz` when logged in, else `noUser`) — matches `getservices.user` |
+| `result.user` | Virtual Spotify account id `qobuz` — matches `getservices.user` |
 | `result.service` | `getservices`-shaped stub (`cmd`, `id`, `user`, `uid`) |
 | Browsable item `cmd` / `uid` / `user` | Copied onto album/artist/playlist rows (`type` 12) so V1 can use `lastSelectedItem` as `config.service` |
 | Browsable item `service` | Nested duplicate of the same stub |
 | Category `count` | Number of items returned in this page (reference always includes it) |
-| `shows` / `episodes` | Required when describe advertises them; Qobuz bridge returns empty categories |
+| `shows` / `episodes` | Required when describe advertises them; always empty here |
 | `topresults` | First hit per type (`tracks`, `albums`, `artists`, `playlists` arrays — not `.items`) |
 | Search item `name` | Plain title (not `"Title — Artist (Album)"` composite used in browse) |
 | Category `link` | `audio/cfg/search/spotify/{user}/{type}/{query}/0/50` for “Show more” — returns `search_reply_result` (V2 `SearchScheme`); rows use `spotify:album:` / `spotify:track:` audiopaths |
@@ -360,7 +360,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | Qobuz / `spotify@*` provider specs search REST catalog; broadcast shape matches reference |
+| **Current** | `spotify@qobuz` specs search through the speaker that browses Qobuz ([Qobuz through the speaker](#qobuz-through-the-speaker)); `tunein` specs search TuneIn and custom stations; broadcast shape matches reference |
 | **Reference** | `contentManager.globalSearch` + `notifyGlobalSearchResult` |
 | **UI scripts** | **Confirmed** — `GlobalSearchExt` reads `globalsearch_result.result` when `type === "spotify"` |
 
@@ -368,7 +368,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 ### Global search drill-down (opening albums / artists / playlists)
 
-Search hits are only useful if tapping a browsable row loads tracks. That requires a **second** wire command (`getservicefolder` or `searchdetails`). If you see globalsearch results but **no** follow-up command in `command-audit.log`, the Loxone UI never bound a service account to `ServiceLoader` — not a Qobuz API failure.
+Search hits are only useful if tapping a browsable row loads tracks. That requires a **second** wire command (`getservicefolder` or `searchdetails`). If you see globalsearch results but **no** follow-up command in `command-audit.log`, the Loxone UI never bound a service account to `ServiceLoader` — not a speaker browse failure.
 
 #### UI flow (`scripts6.js`, V2 firmware)
 
@@ -379,7 +379,7 @@ Search hits are only useful if tapping a browsable row loads tracks. That requir
 
 **V1 firmware:** `getCellConfigWithServiceItem` copies `config.service = config.lastSelectedItem` when missing. The **search item itself** must therefore carry `cmd`, `uid`, and `user` at the **root** of the JSON object (not only nested under `service`).
 
-**V2 firmware:** that copy is skipped. The UI must obtain `config.service` elsewhere (typically by matching `identifier` + `username` against `getservices_result`). `result.user` and `getservices.user` must agree (`qobuz` when logged in).
+**V2 firmware:** that copy is skipped. The UI must obtain `config.service` elsewhere (typically by matching `identifier` + `username` against `getservices_result`). `result.user` and `getservices.user` must agree (both `qobuz`).
 
 ```mermaid
 sequenceDiagram
@@ -415,7 +415,7 @@ Implemented in [`src/qobuz.rs`](../src/qobuz.rs) and [`src/remote/mod.rs`](../sr
 
 | Requirement | Why |
 |-------------|-----|
-| `getservices_result[].user` = `qobuz` | Account segment in `getservicefolder/spotify/qobuz/…`; must match `result.user` and item `user`. Email lives only in `email`. |
+| `getservices_result[].user` = `qobuz` | Account segment in `getservicefolder/spotify/qobuz/…`; must match `result.user` and item `user`. |
 | `getservices_result[].uid` = `spotify/qobuz` | Optional but explicit; UI also computes `uid` as `cmd + "/" + user` in `_sanitizeServices`. |
 | Each browsable search item includes **`cmd`, `uid`, `user`, `fake`, `provider` on the item root** | V1 uses `lastSelectedItem` as `config.service`; those fields are what `ServiceLoader` reads. |
 | Nested `service` object on items + `result.service` | Same stub for clients that read `item.service` directly. |
@@ -447,8 +447,8 @@ Implemented in [`src/qobuz.rs`](../src/qobuz.rs) and [`src/remote/mod.rs`](../sr
 | Symptom | Likely cause |
 |---------|----------------|
 | Search list renders, opening album shows empty rows, **no** new line in audit log | Missing `config.service` / missing `cmd`+`uid`+`user` on items (fixed by flattening account fields). |
-| `getservicefolder` arrives but 404 / empty `items` | Wrong `folderId` or Qobuz not logged in — separate from UI binding. |
-| Wrong account segment (`…/spotify/email@…/…` vs `…/spotify/qobuz/…`) | `getservices.user` not aligned with virtual account id; use `qobuz`, not email, for `user`/`uid`. |
+| `getservicefolder` arrives but empty `items` | Wrong `folderId`, or no speaker that browses Qobuz answers (diagnosis report) — separate from UI binding. |
+| Account segment other than `qobuz` (e.g. an email from an older build) | `getservices.user` not aligned with the virtual account id; `user`/`uid` must be `qobuz`. |
 
 Implementation reference: `GlobalSearchExt`, `ServiceLoader`, `getCellConfigWithServiceItem` in `scripts6.js` (UI bundle, read-only in this repo).
 
@@ -512,23 +512,23 @@ globalsearch/spotify@qobuz:…
 So for Qobuz we must:
 
 1. Use **`cmd: "spotify"`** so rows pass `ServiceConfigsScheme` and match `MediaEnum.Service.SPOTIFY` checks.
-2. Use **`user: "qobuz"`** (via `virtual_spotify_account_user()` (removed)) as the account segment — not the Qobuz email.
+2. Use **`user: "qobuz"`** (`SERVICE_USER` in [`qobuz.rs`](../src/qobuz.rs)) as the account segment.
 3. Set **`id: "qobuz"`** and **`provider: "qobuz"`** so the audioserver and search hits can tell bridge traffic from a real Spotify login.
 4. Set **`fake: true`** (and emit **`uid: "spotify/qobuz"`** explicitly) so `ServiceLoader` / global search can bind drill-down.
 
-Queue and now-playing reuse the same compatibility label: `audiotype: 5` = `MediaEnum.AudioItemType.SpotifyConnect` (`VIRTUAL_SPOTIFY_AUDIOTYPE` (removed)) — naming overlap with Loxone’s **Spotify Connect** setting, not the same protocol as Qobuz Connect.
+The earlier Qobuz Connect build also sent `audiotype: 5` (`MediaEnum.AudioItemType.SpotifyConnect`) on queue rows and now-playing. Today a Qobuz track playing on the speaker is sent with its `qobuz:track:<id>` audiopath and the speaker's own `audiotype` (see [Appendix: `PlayerState`](#appendix-playerstate)).
 
 ### What we do *not* do
 
 | Approach | Outcome |
 |----------|---------|
 | `getavailableservices` with `cmd: "qobuz"` | Filtered out by Zod; never shown as addable service |
-| Real Spotify login via this audioserver | Replaced by Qobuz OAuth behind `cmd: "spotify"` wire compatibility |
-| CLI `login` only | Still supported for headless setups; Loxone UI can use `servicecfg/getlink` when `serve` is running |
+| Real Spotify login via this audioserver | Not offered; `cmd: "spotify"` is only the wire shape of the virtual Qobuz account |
+| Qobuz login in the audioserver | None: the speaker uses its own Qobuz login (set up in its own app); `servicecfg/*` are stubs |
 
-Stock [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver) uses the same pattern for Apple Music / Tidal (virtual accounts under Spotify-shaped `cmd`). This repo exposes **Qobuz-branded** `getavailableservices` while keeping `cmd: "spotify"` for Zod validation.
+Stock [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver) uses the same pattern for Apple Music / Tidal (virtual accounts under Spotify-shaped `cmd`). This repo lists the Qobuz-branded account in `getservices` only; `getavailableservices` is empty, as there is nothing to add.
 
-**Implementation:** [`qobuz_service_entry()`](../src/remote/mod.rs), [`get_available_services()`](../src/remote/mod.rs), [Service account login (`servicecfg`)](#service-account-login-servicecfg), README § [Qobuz in the Loxone UI](../README.md#qobuz-in-the-loxone-ui-browse--services).
+**Implementation:** [`qobuz::service_entry`](../src/qobuz.rs), [Service account login (`servicecfg`)](#service-account-login-servicecfg), README § [Qobuz in the Loxone App](../README.md#qobuz-in-the-loxone-app).
 
 ---
 
@@ -537,7 +537,7 @@ Stock [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver) uses
 | | |
 |--|--|
 | **Purpose** | Services the user can add (Spotify, Soundsuit on newer apps) |
-| **Response** | `getavailableservices_result`: array of service descriptors |
+| **Response** | `getavailableservices_result`: array of service descriptors (here always `[]`) |
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -547,7 +547,7 @@ Stock [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver) uses
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | Qobuz-branded row with `cmd: "spotify"` (required by `comps.js`); OAuth via `servicecfg/getlink` |
+| **Current** | `[]`: the Qobuz account appears by itself in `getservices` while a speaker that browses Qobuz is bound; there is nothing to log into |
 | **Reference** | `AVAILABLE_SERVICES` (Spotify only); bridge providers use virtual accounts |
 | **UI scripts** | **Confirmed** — `Commands.SERVICES.GET_AVAILABLE` → `audio/cfg/getavailableservices`; feature gate `SpotifySoundsuitNewLogin` for OAuth `getlink` flow |
 
@@ -555,57 +555,22 @@ Stock [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver) uses
 
 ## Service account login (`servicecfg`)
 
-The Loxone app **Settings → Services → Add** flow uses the Spotify-shaped `servicecfg` commands even though this audioserver backs them with Qobuz OAuth. Requires firmware/API ~1.6+ (`SpotifySoundsuitNewLogin` feature flag in the app).
+The Loxone app's **Settings → Services → Add** flow uses Spotify-shaped `servicecfg` commands. Earlier builds backed them with a Qobuz OAuth login on 7091 (`/qobuz/oauth/…`); that login was removed with the Qobuz Connect controller in November 2026. The routes remain so the App gets a valid reply ([`retired_command_reply`](../src/remote/mod.rs)):
 
-### Flow
-
-```mermaid
-sequenceDiagram
-  participant UI as LoxoneApp
-  participant AS as Audioserver7091
-  participant Browser as SystemBrowser
-  participant Qobuz as QobuzOAuth
-
-  UI->>AS: audio/cfg/getavailableservices
-  AS-->>UI: cmd=spotify, name=Qobuz
-  UI->>AS: audio/cfg/servicecfg/getlink/spotify
-  AS-->>UI: servicecfg_result.link = http://host:7091/qobuz/oauth/start
-  UI->>Browser: openWebsite(link)
-  Browser->>AS: GET /qobuz/oauth/start → redirect to Qobuz
-  Qobuz->>AS: GET /qobuz/oauth/callback?code=…
-  AS->>AS: save zone-config.json
-  AS-->>UI: reloadmusicapp_event + service_changed_event
-  UI->>AS: audio/cfg/getservices
-  AS-->>UI: virtual Qobuz account (cmd=spotify, user=qobuz)
-```
-
-### Commands
-
-| Command | Response key | Purpose |
-|---------|--------------|---------|
-| `audio/cfg/servicecfg/getlink/spotify` | `servicecfg_result: { link }` | Browser OAuth entry (`http://{public_host}:7091/qobuz/oauth/start`) |
-| `audio/cfg/servicecfg/add/spotify` | `servicecfg_result: { action: "added", id: "qobuz", user: "qobuz" }` | Ack after OAuth (or when already logged in) |
-| `audio/cfg/servicecfg/delete/spotify/qobuz` | `servicecfg_result: { action: "deleted", error: 0 }` | Logout — clears `zone-config.json` auth fields |
-
-### HTTP OAuth (port 7091)
-
-| Route | Behavior |
-|-------|----------|
-| `GET /qobuz/oauth/start` | Redirects to Qobuz sign-in with callback `http://{public_host}:7091/qobuz/oauth/callback` |
-| `GET /qobuz/oauth/callback` | Exchanges `code` / `code_autorisation`, saves credentials, broadcasts WS reload events |
-
-The phone running the Loxone app must reach `{public_host}:7091` (same constraint as `/cors-proxy` cover art). Set `--public-host` on `serve` when auto-detect is wrong.
+| Command | Response |
+|---------|----------|
+| `audio/cfg/servicecfg/getlink/{service}` | `servicecfg_result: { "link": "" }` |
+| `audio/cfg/servicecfg/add/{service}` | `servicecfg_result: { "action": "error", "error": 1 }` |
+| `audio/cfg/servicecfg/delete/{service}/{id}` | `servicecfg_result: { "action": "deleted", "error": 0 }` |
 
 ### WebSocket reload events
 
-When Qobuz is switched on or off on the admin page (earlier: after a Qobuz login or logout) the audioserver pushes (7091 and 7095):
+When Qobuz is switched on or off on the admin page the audioserver pushes (7091 and 7095):
 
 - `reloadmusicapp_event`: `{ action: "useradd"|"userdel", cause: "spotify", reload: 1, user: "qobuz" }`
 - `service_changed_event`: `{ action: "serviceschanged" }`
 
-The UI listens for these and refetches `getservices`.
-
-Implementation: `IoEvent::ServicesChanged`, [`format_services_changed_events`](../src/remote/ws.rs). The login flow that sent them earlier (`service_cfg_get_link()`, `oauth_http.rs`, `run_playback_bridge_supervisor()`) was removed in Nov 2026. Today `servicecfg/*` answers empty `servicecfg_result` objects ([`retired_command_reply`](../src/remote/mod.rs)).
+The UI listens for these and refetches `getservices`. Implementation: `IoEvent::ServicesChanged`, [`format_services_changed_events`](../src/remote/ws.rs).
 
 ---
 
@@ -620,15 +585,15 @@ Implementation: `IoEvent::ServicesChanged`, [`format_services_changed_events`](.
 |-------|--------|
 | `cmd` | **`"spotify"`** for the Qobuz bridge (required by UI schema — not `"qobuz"`) |
 | `id` | Provider id `"qobuz"` (catalog), not the Loxone account segment |
-| `user` | Virtual account id: **`qobuz`** when logged in, else `noUser` — used in `getservicefolder/spotify/{user}/…` and must match globalsearch `result.user` |
-| `uid` | **`spotify/qobuz`** (or `spotify/noUser`); emitted explicitly so `ServiceLoader` can build `getservicefolder/{uid}/…` |
-| `email` | Qobuz login email (display / diagnostics only; not the path segment) |
+| `user` | Virtual account id **`qobuz`** — used in `getservicefolder/spotify/{user}/…` and must match globalsearch `result.user` |
+| `uid` | **`spotify/qobuz`**; emitted explicitly so `ServiceLoader` can build `getservicefolder/{uid}/…` |
+| `name`, `icon` | `Qobuz` and the Qobuz logo |
 | `fake` | `true` for bridge accounts |
 | `provider` | `"qobuz"` — distinguishes bridge from real Spotify in search/browse metadata |
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | One virtual Spotify entry for Qobuz (`user:"qobuz"`, no `email`) while a speaker that browses Qobuz is bound and Qobuz is not switched off on the admin page, else `[]` ([`qobuz::service_entry`](../src/qobuz.rs)). Same bridge pattern as Apple Music / Tidal in [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver). |
+| **Current** | One virtual Spotify entry for Qobuz (`user:"qobuz"`) while a speaker that browses Qobuz is bound and Qobuz is not switched off on the admin page, else `[]` ([`qobuz::service_entry`](../src/qobuz.rs)). Same bridge pattern as Apple Music / Tidal in [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver). |
 | **Reference** | `spotifyServiceManager.listServiceEntries()` (real Spotify + bridge accounts) |
 | **UI scripts** | **Confirmed** — `Commands.SERVICES.GET` → `audio/cfg/getservices`; client runs `_createUidForService` (`uid = cmd + "/" + user`) |
 
@@ -661,13 +626,13 @@ Implementation: `IoEvent::ServicesChanged`, [`format_services_changed_events`](.
 
 ## Section B — On-demand commands
 
-All routes registered in [`Api::new`](../src/remote/mod.rs) (~1254–1402) not covered in the bootstrap trace above.
+All routes registered in [`router.rs`](../src/remote/router.rs) not covered in the bootstrap trace above.
 
 ### Zone transport
 
 Wire paths use `audio/{playerid}/…`. UI builds them via `MediaEnum.AudioCommands` (**confirmed** in `scripts6.js`). Zone controls call `MediaServerComp.sendAudioZoneCommand(playerid, { cmd: … })` (**confirmed** in `controls1.js` — no literal `audio/` strings in controls bundle).
 
-Handlers live in [`zone_transport.rs`](../src/zone_transport.rs) (7095 via miniserver fallback; 7091 delegates transport to the same module). **Observed port** is from `command-audit.log` (mobile + desktop).
+Handlers live in [`zone_transport.rs`](../src/zone_transport.rs) (7095 via miniserver fallback; 7091 delegates transport to the same module). The coordinator sends them to the zone's Cast radio session or its speaker ([`coordinator/transport.rs`](../src/coordinator/transport.rs)); what a speaker cannot do (seek in live radio, skip on a speaker without it) is ignored. **Observed port** is from `command-audit.log` (mobile + desktop).
 
 | Command | Response (typical) | Current | Reference | Observed port | UI scripts |
 |---------|-------------------|---------|-----------|---------------|------------|
@@ -675,14 +640,14 @@ Handlers live in [`zone_transport.rs`](../src/zone_transport.rs) (7095 via minis
 | `audio/{id}/resume` | `resume_result: []` | `IoCommand::Play` (resume) | unpause from pause | **7095** | Loxone sends when tapping play while paused |
 | `audio/{id}/pause` | `pause_result: []` | `IoCommand::Pause` | `zoneHandlers.pause` | **7095** | **Confirmed** `PAUSE:"pause"` |
 | `audio/{id}/status` | `status_result: [PlayerState]` | Zone status via oneshot | `audioGetStatus` | — | **Confirmed** `STATUS:"status"` |
-| `audio/{id}/volume/{n}` | `volume_result: []` | Absolute level — persisted in `zone-config.json` `players[].volume_level` | `zoneHandlers.volume` | **7095** | **Confirmed** `VOLUME.SET_TO:"volume/"` |
+| `audio/{id}/volume/{n}` | `volume_result: []` | Absolute level — persisted in `audioserver-config.json` `players[].volume_level` | `zoneHandlers.volume` | **7095** | **Confirmed** `VOLUME.SET_TO:"volume/"` |
 | `audio/{id}/volume/+`, `volume/-`, `volume/+1`, `volume/-1` | `volume_result: []` | Relative ± step (`volume_delta`) | same | **7091** | **Confirmed** `UP_BY` / `DOWN_BY` |
 | `audio/{id}/volup`, `voldown` | `volume_result: []` | Fixed ±1 | same | — | **Confirmed** `UP:"volup"`, `DOWN:"voldown"` |
-| `audio/{id}/position/{position}` | `position_result` | Seek/scrub — `position` is **seconds** on wire, sent to Connect as `current_position` ms | `zoneHandlers.seek` | **7091** | **Confirmed** `SEEK.TO:"position/"` |
-| `audio/{id}/queueplus` | `queueplus_result: []` | `IoCommand::Next` | skip track | **7095** | **Confirmed** `QUEUE.NEXT` |
-| `audio/{id}/queueminus` | `queueminus_result: []` | `IoCommand::Previous` | previous | **7095** | **Confirmed** `QUEUE.PREV` |
-| `audio/{id}/repeat/{mode}` | `repeat_result: []` | `IoCommand::Repeat` | repeat mode | **7091** | **Confirmed** `REPEAT.*` |
-| `audio/{id}/shuffle` (+ `/0`, `/1`, `/enable`, `/disable`) | `shuffle_result: []` | `IoCommand::Shuffle` | shuffle toggle / off / on; the App's button sends `enable` / `disable` | — | **Confirmed** `SHUFFLE.ON/OFF` |
+| `audio/{id}/position/{position}` | `position_result` | Seek/scrub — `position` is **seconds** on wire; the speaker seeks within a track (not in live radio) | `zoneHandlers.seek` | **7091** | **Confirmed** `SEEK.TO:"position/"` |
+| `audio/{id}/queueplus` | `queueplus_result: []` | `IoCommand::QueuePlus` → speaker next track (Naim, KEF W2) | skip track | **7095** | **Confirmed** `QUEUE.NEXT` |
+| `audio/{id}/queueminus` | `queueminus_result: []` | `IoCommand::QueueMinus` → speaker previous track | previous | **7095** | **Confirmed** `QUEUE.PREV` |
+| `audio/{id}/repeat/{mode}` | `repeat_result: []` | `IoCommand::Repeat` → speaker `playMode` | repeat mode | **7091** | **Confirmed** `REPEAT.*` |
+| `audio/{id}/shuffle` (+ `/0`, `/1`, `/enable`, `/disable`) | `shuffle_result: []` | `IoCommand::Shuffle` → speaker `playMode` | shuffle toggle / off / on; the App's button sends `enable` / `disable` | — | **Confirmed** `SHUFFLE.ON/OFF` |
 | `audio/{id}/loudness` | `loudness_result: <boolean>` | Read per-zone preference ([`zone_audio_prefs.rs`](../src/zone_audio_prefs.rs)) | `GetLoudnessSchema` | **7091** | **Confirmed** `comps.js` `GetLoudnessSchema` |
 | `audio/{id}/loudness/0`, `…/1` | `loudness_result: <boolean>` | Set preference (0 = off, 1 = on) | `SetLoudnessSchema` | **7091** | **Confirmed** `comps.js` `SetLoudnessSchema` |
 
@@ -700,7 +665,7 @@ Feature gate in `comps.js`: `LoudnessSwitch` requires API **1.6** and firmware *
 
 `loudness_result` is a **top-level JSON boolean** (not an array, not `{ playerid, … }`). Wrong shape (e.g. `loudness_result: []` from the unknown-command stub) fails client validation (`command.failed.invalid-response`).
 
-**This Qobuz bridge:** preference is stored in memory per zone (default off). It is **not** applied to Qobuz Connect playback (hardware Audioserver DSP only). See [`command-audit.log`](../command-audit.log) for repeated `audio/1/loudness` during music-app bootstrap.
+**This audioserver:** the preference is stored in memory per zone (default off) so the switch keeps its position; it is **not** applied to the speakers (loudness is a hardware Audioserver DSP feature). See [`command-audit.log`](../command-audit.log) for repeated `audio/1/loudness` during music-app bootstrap.
 
 ### Equalizer (geteq / seteq)
 
@@ -729,7 +694,7 @@ Implementation and tests: [`src/zone_equalizer.rs`](../src/zone_equalizer.rs).
 
 **Not** `geteq_result: []` (unknown-command stub). Band names match `MediaEnum.Equalizer.CHANNELS` in `scripts6.js`.
 
-**This Qobuz bridge:** EQ stored in memory per zone (default flat). **Not** applied to Connect playback. `equalizerSettings` on `audio_event` may still show defaults until synced.
+**This audioserver:** EQ is stored in memory per zone (default flat) and sent back in `equalizerSettings` on `audio_event`; it is **not** applied to the speakers.
 
 ### Transfer EQ (“Apply settings to…”)
 
@@ -772,25 +737,14 @@ Typical causes of an empty list:
 
 | Command | Response | Current | Reference | UI scripts |
 |---------|----------|---------|-----------|------------|
-| `audio/{id}/library/play/{trackId}` (+ `/noshuffle`, `/parentid/…`) | `play_result: []` | Resolves `qobuz:*` id → Connect queue load + play | `zoneHandlers.libraryPlay` | **Confirmed** `LIBRARY.PLAY:"library/play/"` |
-| `audio/{id}/playlist/play/{trackId}` (+ `/noshuffle`) | `play_result: []` | **Burger-menu shuffle/play** in pop-up player: reloads **current Connect queue** with anchor track; see [Shuffle via `/noshuffle`](#shuffle-via-noshuffle) | `PLAYLIST.PLAY:"playlist/play/"` | **Confirmed** (audit) |
-| `audio/{id}/serviceplay/{*rest}` | `serviceplay_result: []` | Parses trailing item id → `IoCommand::Play` with `PlayOpts` | service play | **Confirmed** `SERVICE.PLAY:"serviceplay/"` |
-| `audio/{id}/playurl/{*rest}` | `play_result: []` | Search play (`playFileUrl`); parses `qobuz:track/album/playlist:*` → `IoCommand::Play` | search play | **Confirmed** `SEARCH.PLAY:"playurl/"` |
+| `audio/{id}/library/play/{itemId}` (+ `/noshuffle`, `/parentid/{container}/{n}/noshuffle`) | `play_result: []` | A Qobuz item id → `IoCommand::PlayServiceItem` on the zone's speaker; with `parentid`, the container plays from that track; anything else is ignored | `zoneHandlers.libraryPlay` | **Confirmed** `LIBRARY.PLAY:"library/play/"` |
+| `audio/{id}/playlist/play/{trackId}` (+ `/noshuffle`) | `play_result: []` | Stub: the pop-up player's burger-menu shuffle/play reloaded the audioserver queue in the Qobuz Connect build; there is no queue now | `PLAYLIST.PLAY:"playlist/play/"` | **Confirmed** (audit) |
+| `audio/{id}/serviceplay/{*rest}` | `serviceplay_result: []` | Radio audiopath → radio play (speaker or Cast); Qobuz item → `IoCommand::PlayServiceItem` on the zone's speaker | service play | **Confirmed** `SERVICE.PLAY:"serviceplay/"` |
+| `audio/{id}/playurl/{*rest}` | `play_result: []` | Search play (`playFileUrl`); same as `serviceplay` | search play | **Confirmed** `SEARCH.PLAY:"playurl/"` |
 
 #### Shuffle via `/noshuffle`
 
-Loxone encodes shuffle intent on browse-play paths with an optional **`/noshuffle`** suffix:
-
-| Path | Meaning |
-|------|---------|
-| Without `/noshuffle` | Load/reload with Connect `shuffle_mode: true` |
-| With `/noshuffle` | Ordered play (`shuffle_mode: false`) |
-
-**Burger menu (pop-up player):** Shuffle sends `playlist/play/qobuz:track:{current}`; Play in the same menu sends `…/noshuffle`. The track id is the **anchor** (`shuffle_pivot_index`); track ids come from the active Connect queue, not a new Qobuz fetch.
-
-**Browse start:** `serviceplay` / `playurl` / `library/play` use the same suffix rule on the path tail.
-
-**Transport:** `audio/{id}/shuffle/0` and `shuffle/1` call `CtrlSrvrSetShuffleMode` on the existing queue (no reload). Bare `shuffle` toggles current mode.
+Loxone encodes shuffle intent on browse-play paths with an optional **`/noshuffle`** suffix (and appends `/parentpath/…`, `/parentid/…`, `/?q&…`). The item id is read from the path and these suffixes are dropped ([`qobuz::play_target`](../src/qobuz.rs)): shuffle is the speaker's own setting, changed with `audio/{id}/shuffle/…` ([Zone transport](#zone-transport)).
 
 ---
 
@@ -799,20 +753,20 @@ Loxone encodes shuffle intent on browse-play paths with an optional **`/noshuffl
 | Command | Response | Current | Reference | UI scripts |
 |---------|----------|---------|-----------|------------|
 | `audio/cfg/getmediafolder/{id}/{start}/{max}` | `getmediafolder_result: [BrowseResult]` | **Local SD card / on-device storage** — `id` `"0"` is the root; currently always **empty** (no indexed local files). Not Qobuz ([§ Local library](#local-library-and-network-folders-not-implemented)) | `contentManager` | **Confirmed** |
-| `audio/cfg/getplaylists2/lms/nouser/{id}/{start}/{max}` | `getplaylists2_result` | **Qobuz cloud** user playlists via REST (`qobuz:playlists`) — *not* local LMS storage; wire path keeps stock `lms/nouser` segment | playlists | **Confirmed** path template in `scripts6.js` |
+| `audio/cfg/getplaylists2/lms/nouser/{id}/{start}/{max}` | `getplaylists2_result` | Empty list (stub). The Qobuz Connect build served Qobuz playlists here; the speaker's Qobuz playlists are under `getservicefolder` id `3` | playlists | **Confirmed** path template in `scripts6.js` |
 | `audio/cfg/getservicefolder/{svc}/{user}/{folderId}/{start}/{max}` | `getservicefolder_result: [BrowseResult]` | Primary UI path (`scripts6.js` template); e.g. `spotify/qobuz/qobuz:album:…/0/50` for Qobuz bridge | service browse | **Confirmed** |
 | `audio/cfg/getservicefolder/{svc}/{folderId}/{start}/{max}` | `getservicefolder_result: [BrowseResult]` | Shorthand when `ServiceLoader` passes only `uid` + folder id (folder id must not contain extra `/` segments). Prefer the five-segment form below for Qobuz albums. | search browse | **Confirmed** |
 | `audio/cfg/getservicefolder/{svc}/noUser/{start}/{max}` | `getservicefolder_result: [BrowseResult]` | Shorthand; `folder_id` defaults to `{svc}` | service browse | **Confirmed** |
 | `audio/cfg/searchdetails/{svc}/{user}/{folderId}/{start}/{max}` | `getservicefolder_result: [BrowseResult]` | Library/search drill-down (`SearchDetailLoader`); same handler as `getservicefolder` | search browse | **Confirmed** |
 | `audio/cfg/searchdetails/{svc}/{folderId}/{start}/{max}` | `getservicefolder_result: [BrowseResult]` | Shorthand when username omitted | search browse | **Confirmed** |
-| `audio/cfg/globalsearch/{providerSpec}/{query}` | `globalsearch_result` | Qobuz REST search | global search | **Confirmed** audit |
+| `audio/cfg/globalsearch/{providerSpec}/{query}` | `globalsearch_result` | Qobuz search through the speaker; TuneIn and custom stations | global search | **Confirmed** audit |
 | `audio/cfg/search/spotify/{user}/{tag}/{query}/{start}/{max}` | `search_reply_result: [{ results: [{ where, user, tag, totalitems, items }] }]` | Global-search category filter (“Albums”, “Tracks”, …); V2 `SearchScheme`; virtual `spotify:` audiopaths | `SEARCH.SELECTIVE` | **Confirmed** |
 | `audio/cfg/search/radio/{user}/{tag}/arr/{start}/{max}` | `search_result: [{ results: [{ where: radio, tag, totalitems, items }] }]` | TuneIn globalsearch category drill-down (“Stations”, custom); `arr` uses cached query; up to 50 items | `SearchScheme` | **Confirmed** |
-| `audio/cfg/getservices` | `getservices_result` | `[{ "cmd": "qobuz", … }]` when logged in | configured sources | **Confirmed** |
-| `audio/{id}/getqueue/{start}/{max}` | `getqueue_result` | Empty queue (Qobuz session queue removed) — Loxone queue row shape kept in the appendix | `zoneHandlers.getQueue` | **Confirmed** `QUEUE.GET:"getqueue"` |
-| `audio/{id}/queue/play/{unique_id}` | `queue` | Jump to queue row by V2 `unique_id` | `queueEditHandlers.queuePlay` | **Confirmed** `QUEUE_V2.PLAY_ID` |
-| `audio/{id}/queue/remove/{unique_id}` | `remove` | Remove row by `unique_id` | `queueEditHandlers.queueRemove` | **Confirmed** `QUEUE_V2.REMOVE` |
-| `audio/{id}/queue/move/{src}/before/{target\|end}` | `move` | Reorder queue | `queueEditHandlers.queueMove` | **Confirmed** `QUEUE_V2.MOVE_BEFORE` |
+| `audio/cfg/getservices` | `getservices_result` | Virtual Qobuz account (`cmd: "spotify"`, `user: "qobuz"`) while a speaker that browses Qobuz is bound, else `[]` | configured sources | **Confirmed** |
+| `audio/{id}/getqueue/{start}/{max}` | `getqueue_result` | Always an empty queue ([appendix](#appendix-getqueue_result)) | `zoneHandlers.getQueue` | **Confirmed** `QUEUE.GET:"getqueue"` |
+| `audio/{id}/queue/play/{unique_id}` | `queue` | Acknowledged and ignored (no audioserver queue) | `queueEditHandlers.queuePlay` | **Confirmed** `QUEUE_V2.PLAY_ID` |
+| `audio/{id}/queue/remove/{unique_id}` | `remove` | Acknowledged and ignored | `queueEditHandlers.queueRemove` | **Confirmed** `QUEUE_V2.REMOVE` |
+| `audio/{id}/queue/move/{src}/before/{target\|end}` | `move` | Acknowledged and ignored | `queueEditHandlers.queueMove` | **Confirmed** `QUEUE_V2.MOVE_BEFORE` |
 
 ---
 
@@ -847,7 +801,7 @@ Typical UI commands that hit an empty stub (audit: `unknown remote command — e
 | `audio/cfg/playlist/update/…` | Edit local playlist entries |
 | `audio/cfg/playlist/follow/…` | Follow / unfollow (LMS) |
 | `audio/{playerid}/playlist/save/…` | Save current queue as local playlist |
-| `audio/{playerid}/playlist/play/…` | On stock LMS: play local playlist; **here:** burger-menu queue reload with shuffle (see [Shuffle via `/noshuffle`](#shuffle-via-noshuffle)) |
+| `audio/{playerid}/playlist/play/…` | On stock LMS: play local playlist; **here:** `play_result: []` stub (see [Library / service play](#library--service-play)) |
 
 Unregistered paths are answered with [`empty_stub_response`](../src/remote/mod.rs) (empty `{segment}_result` array). Example audit line:
 
@@ -860,9 +814,9 @@ command="audio/cfg/playlist/create/lms/nouser/test456"
 
 | Mechanism | Status |
 |-----------|--------|
-| `getservicefolder/spotify/qobuz/qobuz:playlists/…` | Browse your Qobuz account playlists |
-| `getservicefolder/…/qobuz:playlist:{id}/…` | Open a Qobuz playlist and play tracks |
-| `audio/cfg/getplaylists2/lms/nouser/{id}/{start}/{max}` | Same Qobuz playlist list over the legacy `getplaylists2` wire (despite `lms` in the path, data is from **Qobuz REST**, not local LMS files) |
+| `getservicefolder/spotify/qobuz/3/…` | Browse your Qobuz playlists (through the speaker) |
+| `getservicefolder/…/qobuz:playlist:{id}/…` | Open a Qobuz playlist and play it or a track in it |
+| `audio/cfg/getplaylists2/lms/nouser/{id}/{start}/{max}` | Empty list (stub) |
 
 Local **file library** (NAS/USB, network folders) is **not implemented** — see [Local library and network folders (not implemented)](#local-library-and-network-folders-not-implemented) below.
 
@@ -913,7 +867,7 @@ Decoded payload shape (example from audit):
 | `audio/cfg/storage/list` | Routed, but always returns **`storage_result: []`** (no configured shares) |
 | `audio/cfg/getmediafolder/{id}/{start}/{max}` | Always **empty** browse result — local SD card / on-device library not implemented (`"0"` = SD card root) |
 | `audio/cfg/rescan/…`, `scanstatus` | Stub / empty (no library scan) |
-| `audio/{id}/library/play/…` | Play local file by id — **not** a NAS path resolver |
+| `audio/{id}/library/play/…` | Plays Qobuz items only — **not** a local file or NAS path resolver |
 
 Example audit (add network folder in UI → no share saved):
 
@@ -931,7 +885,7 @@ Use **Qobuz** (Music service tab) for streaming catalog browse; do not expect th
 
 ### Qobuz through the speaker
 
-Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2nd gen), using its `getRows qobuz:` tree and `play` + `mediaRoles` ([speaker API](speakers/streamunlimited.md#browsing-getrows)). Implementation: [`src/qobuz.rs`](../src/qobuz.rs) (pure mapping) and [`src/coordinator/qobuz.rs`](../src/coordinator/qobuz.rs).
+Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2nd gen, or a KEF W2 through its airable Qobuz), using its `getRows qobuz:` tree and `play` + `mediaRoles` ([speaker API](speakers/streamunlimited.md#browsing-getrows)). Implementation: [`src/qobuz.rs`](../src/qobuz.rs) (pure mapping) and [`src/coordinator/qobuz.rs`](../src/coordinator/qobuz.rs).
 
 | Wire command | Behaviour |
 |--------------|-----------|
@@ -1026,9 +980,10 @@ Example:
 | `audio/cfg/storage/list` | `storage_result: []` | Always empty — no network shares configured ([§ Network folders](#local-library-and-network-folders-not-implemented)) |
 | `audio/cfg/storage/add/{base64}`, `storage/delete/…`, `storage/edit/…` | `{payload}_result: []` via stub | **Not implemented** — no NAS/SMB support |
 | `audio/cfg/playlist/create/lms/nouser/{name}` (and other `audio/cfg/playlist/*`) | `{name}_result: []` or similar via stub | **Not implemented** — no local LMS playlist storage ([§ Local LMS playlists](#local-lms-playlists-not-implemented)) |
-| `audio/{playerid}/playlist/save/…` | empty stub | **Not implemented** (local LMS save only; see [§ `playlist/play`](#shuffle-via-noshuffle) for burger-menu queue reload) |
+| `audio/{playerid}/playlist/save/…` | empty stub | **Not implemented** (local LMS save) |
+| `audio/cfg/servicecfg/*`, `audio/cfg/isfollowed/…`, `audio/cfg/getplaylists2/…`, `audio/{playerid}/playlist/play/…`, `audio/{playerid}/queue/*` | fixed stubs | Kept from the Qobuz Connect build so the App does not error ([Service account login](#service-account-login-servicecfg), [Browse / library](#browse--library)) |
 
-Playlist CRUD, local library scan/rescan, network storage mutations, roomfav mutations, and many other stock paths are **ui_only** or unregistered — see [`ui-wire-commands.md`](ui-wire-commands.md). See comments in [`Api::new`](../src/remote/mod.rs) TODO block for additional unrouted UI paths (`audio/cfg/search`, `audio/cfg/healthcheck/`, …).
+Playlist CRUD, local library scan/rescan, network storage mutations, roomfav mutations, and many other stock paths are **ui_only** or unregistered — see [`ui-wire-commands.md`](ui-wire-commands.md). Unrouted paths get [`empty_stub_response`](../src/remote/mod.rs).
 
 ---
 
@@ -1038,7 +993,7 @@ Shared by `audio_event`, `status_result`, and `getplayersdetails_result`. Source
 
 **Skip / prev buttons:** The newer Loxone app can hide both skip buttons when `PlayerState` includes a `pbr` (playback-control bitmask). This audioserver does **not** emit `pbr`. The app also hides them for `audiotype` 1 (radio), so a track on a speaker that skips (Naim, KEF W2) is sent as `audiotype` 2 (playlist); live radio and speakers without skip keep 1. Details: [miniserver-protocol.md § Skip / prev button visibility](miniserver-protocol.md#skip--prev-button-visibility-pbr).
 
-**7091 connect:** queries coordinator `Status` per configured zone; on success sends live Qobuz/metadata or **Cast radio** state, otherwise `connected_idle_state` (typically **without** `players`, `syncedzones`, or `mastervolume`). **7095** connect uses the same live query with `miniserver_idle_state` fallback — see [traffic-paths.md](traffic-paths.md).
+**7091 connect:** queries coordinator `Status` per configured zone; on success sends the zone's live state (speaker status or **Cast radio**), otherwise `connected_idle_state` (typically **without** `players`, `syncedzones`, or `mastervolume`). **7095** connect uses the same live query with `miniserver_idle_state` fallback — see [traffic-paths.md](traffic-paths.md).
 
 ---
 
@@ -1096,68 +1051,31 @@ Playback goes through the zone's speaker: `play` with the item's `mediaRoles` ([
 
 ## Appendix: `getqueue_result`
 
-Paged queue fetch on **7091** (and 7095 fallback). Source: [`build_getqueue_response`](../src/remote/mod.rs) — currently always an empty queue.
+Paged queue fetch on **7091** (and 7095 fallback). Source: [`build_getqueue_response`](../src/remote/mod.rs). The audioserver has no queue of its own (a speaker plays an album or playlist from its own list), so this is always empty:
 
 **Request:** `audio/{playerid}/getqueue/{start}/{max_items}` (legacy: `audio/{playerid}/getqueue` → start `0`, max `50`).
 
-**Response:** `{ "getqueue_result": [ … ], "command": "…" }` — result key **before** `command`.
+**Response:**
 
-### Result element (`QueueWireResult`)
+```json
+{ "getqueue_result": [ { "id": 1, "playerid": 1, "items": [], "queue": [], "shuffle": false, "start": 0, "totalitems": 0 } ], "command": "audio/1/getqueue/0/50" }
+```
 
 | Field | Type | Meaning |
 |-------|------|---------|
-| `id` | number | Must match UI `QueueLoader` cache key (typically zone `playerid`) |
+| `id` | number | Must match UI `QueueLoader` cache key (zone `playerid`) |
 | `playerid` | number | Legacy alias of `id` for `AudioZoneExt` |
 | `items` | array | Queue rows (paged `QueueLoader` path) |
 | `queue` | array | Same rows as `items` (legacy `AudioZoneExt` path) |
 | `start` | number | Page offset |
 | `totalitems` | number | Total queue length |
-| `shuffle` | boolean | Connect shuffle mode |
+| `shuffle` | boolean | Shuffle mode |
 
-`authority` is kept internally but **omitted on the wire** (reference [lox-audioserver `audioCfgGetQueue`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/adapters/loxone/commands/handlers/zoneHandlers.ts) does not send it). Golden shape: [`docs/fixtures/golden-getqueue-lox-audioserver.json`](fixtures/golden-getqueue-lox-audioserver.json).
+**If a queue is served again:** the rows must match the V2 queue panel's Zod schema or the panel stays blank. What the Qobuz Connect build learned (golden shape: [`docs/fixtures/golden-getqueue-lox-audioserver.json`](fixtures/golden-getqueue-lox-audioserver.json), reference [lox-audioserver `QueueItem`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/ports/types/queueTypes.ts)):
 
-### Queue row (`QueueWireItem`)
-
-Not `BrowseResultItem` — no browse `slot` / folder `type`. Golden reference: [`docs/fixtures/golden-getqueue-lox-audioserver.json`](fixtures/golden-getqueue-lox-audioserver.json).
-
-| Field | Type | Meaning |
-|-------|------|---------|
-| `qindex` | number | Index in ordered session queue |
-| `unique_id` | string | Stable id for queue V2 ops — **exactly 12** lowercase hex chars (reference `generateQueueId()`), derived from Connect `queue_item_id` |
-| `audiopath` | string | **`spotify:track:{id}`** on queue rows (V2 Zod `PreProcessingQueuedSpotifyTrackScheme` requires `spotify:` prefix; `qobuz:track:` → `itemType: Unknown` and fails parse). Now-playing / `recent` may still use `qobuz:track:` |
-| `audiotype` | number | `5` = Spotify Connect (virtual Qobuz bridge) |
-| `user` | string | Virtual Spotify account id from `getservices` (e.g. `"qobuz"`) |
-| `title`, `artist`, `album`, `duration`, `coverurl`, `station` | | Track metadata; `station` usually `""` |
-
-**Omitted on wire** (unlike `recent_result`): `type`, `service`, `serviceType` — reference [lox-audioserver `QueueItem`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/ports/types/queueTypes.ts) does not send them. Legacy `QueueLoader` in `scripts6.js` derives `type` from `audiotype` in `prepareResult` when missing.
-
-**Server note:** `queue_mirror.rs` (removed) pre-builds the full list on Connect `QueueUpdated`; `getqueue` (removed) serves live snapshot pages (mirror supports stable row refresh on queue change).
-
-### V2 queue panel UI (`comps.js`)
-
-Modern Loxone app (Audio Zone V2) does **not** use legacy `QueueLoader` from `scripts6.js` for the queue overlay. It uses:
-
-| Component | Role |
-|-----------|------|
-| `QueueRepository` | `dataSource.send(GetQueueSchema, playerId, start, limit)` → Zod parse |
-| `useItemsFromRepo({ repoId: "queue" })` | Subscribes to repository `items` |
-| `QueueScreenTemplate` | Splits items into **History** / **Current** / **Play Next** via `currentQId` |
-
-**`audio_event.qid`** must be the **current row’s `unique_id`** (not `qindex`). `QueueScreenTemplate` matches `items.find(i => i.uniqueId === currentQId)` to place the playing track in the “Current” section. See [`src/player_state.rs`](../src/player_state.rs) / `now_playing.rs` (removed).
-
-If Zod rejects any row, `items` stays empty and the panel is blank. Debug: browser console → `Audio.Service.Queue Fetching queue from…`.
-
-### Push: `audio_queue_event`
-
-Unsolicited broadcast when queue length changes:
-
-```json
-{"audio_queue_event":[{"playerid":1,"playerId":1,"queuesize":25,"restrictions":1}]}
-```
-
-Send **both** `playerid` (legacy) and **`playerId`** (camelCase). V2 `QueueRepository` in `comps.js` matches `playerId` to refetch; `playerid` alone does not trigger refetch.
-
-Legacy `QueueLoader` in `scripts6.js` **cancels in-flight `getqueue` requests** when this arrives. The audioserver suppresses the event while assembling a `getqueue` response (`GetQueueGuard` in `shared_playback.rs` (removed)).
+- Rows carry `qindex`, `unique_id` (**exactly 12** lowercase hex chars), `audiopath` (**`spotify:track:{id}`**: `PreProcessingQueuedSpotifyTrackScheme` rejects `qobuz:track:`), `audiotype` `5`, `user` (the `getservices` account), `title`, `artist`, `album`, `duration`, `coverurl`, `station`; no `type`, `service`, `serviceType`, `slot`.
+- The V2 panel (`QueueRepository` → `QueueScreenTemplate` in `comps.js`) places the playing row by `audio_event.qid`, which must be that row's `unique_id` (not `qindex`).
+- A change in queue length is pushed as `{"audio_queue_event":[{"playerid":1,"playerId":1,"queuesize":25,"restrictions":1}]}` with both `playerid` and `playerId` (V2 refetches on `playerId`); legacy `QueueLoader` cancels in-flight `getqueue` requests when it arrives. Nothing sends it today.
 
 ---
 
