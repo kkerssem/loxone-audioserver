@@ -2,7 +2,7 @@
 
 Naim's 2nd-generation Mu-so speakers run the [StreamUnlimited API](streamunlimited.md) on port 80, plus Naim's own REST API on **port 15081**. This page covers the 15081 API. It is unofficial; our checks were on a **Mu-so Qb 2** (API `version` 1.4.0, app build 4.5.0) in November 2026. Several rows come from a community write-up, ["The Naim Mu-so 2 HTTP bible"](https://community.naimaudio.com/t/the-naim-mu-so-2-http-bible/45357), and are marked **Reported**.
 
-Implementation: [`src/speaker/stream800.rs`](../../src/speaker/stream800.rs) (`Vendor::Naim`). Fixture: [`muso_15081_power_on.json`](../../tests/fixtures/speakers/muso_15081_power_on.json).
+Implementation: [`src/speaker/stream800/`](../../src/speaker/stream800/) (`Vendor::Naim`). Fixture: [`muso_15081_power_on.json`](../../tests/fixtures/speakers/muso_15081_power_on.json).
 
 ## Conventions
 

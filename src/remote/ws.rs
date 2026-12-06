@@ -465,7 +465,7 @@ async fn radio_cover_put(
             "station not found",
         ),
         Err(error) => {
-            warn!(error = %error, station_id = %id, "custom radio cover upload failed");
+            warn!(port = 7091, api = "remote", station_id = %id, error = %error, "custom radio cover upload failed");
             radio_cover_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 CustomRadioError::FileCreationFailed,
@@ -494,7 +494,7 @@ async fn radio_cover_get(Path(id): Path<String>, State(_app_state): State<AppSta
             "cover not found",
         ),
         Err(error) => {
-            warn!(error = %error, station_id = %id, "custom radio cover read failed");
+            warn!(port = 7091, api = "remote", station_id = %id, error = %error, "custom radio cover read failed");
             radio_cover_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 CustomRadioError::Other,
@@ -536,7 +536,9 @@ async fn push_initial_audio_events(
                     break;
                 }
             }
-            Err(e) => warn!(player_id, error = %e, "failed to encode initial audio_event"),
+            Err(e) => {
+                warn!(port = 7091, api = "remote", player_id, error = %e, "failed to encode initial audio_event")
+            }
         }
     }
 }

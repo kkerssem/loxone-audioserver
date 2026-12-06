@@ -4,7 +4,7 @@ KEF's W2 platform (LS60 Wireless, LSX II, LS50 Wireless II) and Naim's Mu-so 2nd
 
 The API is unofficial: it was reverse-engineered by others (reference: [pykefcontrol](https://github.com/N0ciple/pykefcontrol)) and by probing our own speakers. Unless a row says otherwise, behaviour was checked on an **LS60 Wireless** and a **Mu-so Qb 2** in November 2026.
 
-Implementation: [`src/speaker/stream800.rs`](../../src/speaker/stream800.rs). Fixtures: [`tests/fixtures/speakers/`](../../tests/fixtures/speakers/) (`ls60_*`, `muso_player_data_*`).
+Implementation: [`src/speaker/stream800/`](../../src/speaker/stream800/). Fixtures: [`tests/fixtures/speakers/`](../../tests/fixtures/speakers/) (`ls60_*`, `muso_player_data_*`).
 
 **Confidence:** **Verified** = we sent it to a real speaker and saw the effect. **Read** = we read it from a real speaker but don't act on it. **Reported** = from other people's notes, not checked by us.
 

@@ -20,8 +20,8 @@ cargo install cargo-llvm-cov --locked
 | Tier | Target | Modules |
 |------|--------|---------|
 | **Overall in-scope** | **≥80%** | Weighted line coverage across all non–Tier C files (see [`scripts/coverage.sh`](../scripts/coverage.sh) ignore list) |
-| **A — Authority / pure logic** | ≥90% per file | `zone_registry`, `zone_publish`, `zone_enrich`, `wire_response`, `config/{mod,loxone,zone,crc}`, `player_state`, `recents`, `radio/state`, `radio/search_cache`, `speaker/{map,binding}` |
-| **B — Orchestration / adapters** | ≥80% average | `coordinator/{mod,speaker}`, `connect_bootstrap`, `zone_transport`, `remote/router`, `miniserver/router`, `cast/sync`, `speaker/manager` |
+| **A — Authority / pure logic** | ≥90% per file | `zone_registry`, `zone_publish`, `zone_enrich`, `wire_response`, `config/{mod,loxone,zone,crc}`, `player_state`, `recents`, `radio/state`, `radio/search_cache`, `speaker/{map,binding,kef_auth}`, `qobuz`, `proxy_sign`, `ogg_flac`, `net_util`, `voice_upload`, `upnp/mod` |
+| **B — Orchestration / adapters** | ≥80% average | `coordinator/{mod,speaker}`, `connect_bootstrap`, `zone_transport`, `remote/router`, `miniserver/router`, `cast/sync`, `speaker/manager`, `coordinator/qobuz`, `upnp/stream`, `speaker/{stream800,beo,kef_legacy}` |
 | **C — Excluded** | No gate | I/O shells, cloud loops, mDNS, OAuth HTTP — see table below |
 
 Run locally:
@@ -54,6 +54,7 @@ The check script prints the top 10 uncovered in-scope files to guide further wor
 | `src/mdns_browse.rs`, `src/discovery/mdns.rs` | mDNS — flaky in CI |
 | `src/radio/tunein_*.rs`, `src/radio/audiopath.rs`, `src/radio/custom_streams.rs` | TuneIn HTTP / filesystem I/O |
 | `src/cast/discovery.rs`, `src/tls.rs` | mDNS stub, TLS stub |
+| `src/upnp/ssdp.rs` | SSDP multicast on the LAN — flaky in CI; reply parsing is tested |
 
 ## Key test suites
 

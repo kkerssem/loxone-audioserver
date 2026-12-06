@@ -229,10 +229,7 @@ impl UpnpRadio {
     pub fn new(host: &str, policy: RelayPolicy) -> Self {
         Self {
             host: host.to_string(),
-            http: reqwest::Client::builder()
-                .timeout(super::REQUEST_TIMEOUT)
-                .build()
-                .unwrap_or_default(),
+            http: crate::net_util::http_client(super::REQUEST_TIMEOUT),
             policy,
             renderer: Mutex::new(None),
             stale: AtomicBool::new(false),

@@ -48,7 +48,6 @@ pub fn paths_match_for_metadata(a: &str, b: &str) -> bool {
     normalize_favorite_audiopath(a) == normalize_favorite_audiopath(b)
 }
 
-#[cfg(feature = "miniserver")]
 pub async fn resolve_favorite_metadata(audiopath: &str) -> FavoriteMetadata {
     use tracing::debug;
 
@@ -95,11 +94,6 @@ pub async fn resolve_favorite_metadata(audiopath: &str) -> FavoriteMetadata {
         }
     }
 
-    FavoriteMetadata::default()
-}
-
-#[cfg(not(feature = "miniserver"))]
-pub async fn resolve_favorite_metadata(_audiopath: &str) -> FavoriteMetadata {
     FavoriteMetadata::default()
 }
 

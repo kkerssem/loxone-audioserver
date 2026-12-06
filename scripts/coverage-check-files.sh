@@ -101,6 +101,13 @@ tier_a = [
     "config/crc.rs",
     "speaker/map.rs",
     "speaker/binding.rs",
+    "/src/qobuz.rs",
+    "proxy_sign.rs",
+    "ogg_flac.rs",
+    "net_util.rs",
+    "voice_upload.rs",
+    "upnp/mod.rs",
+    "speaker/kef_auth.rs",
 ]
 
 tier_b = [
@@ -112,6 +119,12 @@ tier_b = [
     "cast/sync.rs",
     "speaker/manager.rs",
     "coordinator/speaker.rs",
+    "coordinator/qobuz.rs",
+    "upnp/stream.rs",
+    "speaker/stream800/mod.rs",
+    "speaker/stream800/parse.rs",
+    "speaker/beo.rs",
+    "speaker/kef_legacy.rs",
 ]
 
 failures = []

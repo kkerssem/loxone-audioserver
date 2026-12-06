@@ -4,7 +4,7 @@ Software Loxone Audioserver for LAN speakers: per-speaker control (KEF W2 / Naim
 
 ## Build and test (required)
 
-The `miniserver` feature is enabled by default. Test protocol changes with:
+Test protocol changes with:
 
 ```bash
 cargo test
@@ -41,7 +41,7 @@ CI (`.github/workflows/ci.yml`) runs `fmt`, instrumented tests/coverage gates, a
 | Loxone config wire (shim) | [`src/loxone_config.rs`](src/loxone_config.rs) | Re-exports [`src/config/loxone.rs`](src/config/loxone.rs) |
 | Zone equalizer | [`src/zone_equalizer.rs`](src/zone_equalizer.rs) | Per-zone EQ wire handlers |
 | Zone audio prefs | [`src/zone_audio_prefs.rs`](src/zone_audio_prefs.rs) | Loudness preference persistence |
-| Speaker control | [`src/speaker/`](src/speaker/) | `SpeakerBackend` trait, status → `PlayerState` mapper, mDNS discovery, zone binding, polling manager; KEF/Naim HTTP backend in [`stream800.rs`](src/speaker/stream800.rs) (quirks: `pause` is a toggle and `play` does not resume; live radio has no `pause` control (a KEF answers `pause` with HTTP 500), so it is stopped (and shown as paused) and `play` restarts it — Naim via 15081 `GET /nowplaying?cmd=play`, otherwise by replaying the stopped stream's `mediaRoles`; KEF app-standby reads as source `powerOn`, and waking means selecting an input; a KEF write refused on port 80 with HTTP 401 (firmware 3.0: repeat/shuffle `playMode`) goes signed to TLS port 4430 via [`kef_auth.rs`](src/speaker/kef_auth.rs)); first-gen KEF (LSX) backend in [`kef_legacy.rs`](src/speaker/kef_legacy.rs) (binary control on TCP 50001, one client at a time, so connect per burst; radio plays over UPnP AVTransport on :8080 for zones without `cast_device_id`; pause stops live radio); B&O BeoLink/ASE (Beoplay M3) backend in [`beo.rs`](src/speaker/beo.rs) (state from the `/BeoNotify/Notifications` long-poll feed; volume range 0–90 and ignored while paused; commands serialized with a long timeout, the speaker stalls); coordinator glue in [`coordinator/speaker.rs`](src/coordinator/speaker.rs) |
+| Speaker control | [`src/speaker/`](src/speaker/) | `SpeakerBackend` trait, status → `PlayerState` mapper, mDNS discovery, zone binding, polling manager; KEF/Naim HTTP backend in [`stream800/`](src/speaker/stream800/) (quirks: `pause` is a toggle and `play` does not resume; live radio has no `pause` control (a KEF answers `pause` with HTTP 500), so it is stopped (and shown as paused) and `play` restarts it — Naim via 15081 `GET /nowplaying?cmd=play`, otherwise by replaying the stopped stream's `mediaRoles`; KEF app-standby reads as source `powerOn`, and waking means selecting an input; a KEF write refused on port 80 with HTTP 401 (firmware 3.0: repeat/shuffle `playMode`) goes signed to TLS port 4430 via [`kef_auth.rs`](src/speaker/kef_auth.rs)); first-gen KEF (LSX) backend in [`kef_legacy.rs`](src/speaker/kef_legacy.rs) (binary control on TCP 50001, one client at a time, so connect per burst; radio plays over UPnP AVTransport on :8080 for zones without `cast_device_id`; pause stops live radio); B&O BeoLink/ASE (Beoplay M3) backend in [`beo.rs`](src/speaker/beo.rs) (state from the `/BeoNotify/Notifications` long-poll feed; volume range 0–90 and ignored while paused; commands serialized with a long timeout, the speaker stalls); coordinator glue in [`coordinator/speaker.rs`](src/coordinator/speaker.rs) |
 | UPnP renderers | [`src/upnp/`](src/upnp/) | SOAP client and DIDL ([`mod.rs`](src/upnp/mod.rs)), SSDP lookup by the speaker's address ([`ssdp.rs`](src/upnp/ssdp.rs)), the stream relay rules and `UpnpRadio` ([`stream.rs`](src/upnp/stream.rs)): every speaker plays Loxone radio (`PlayStation({"audiopath"})`) through its renderer; HLS or a renderer that does not start sends `SpeakerEvent::RadioFailed`, and the coordinator falls back to Cast when the zone has a `cast_device_id`. Relay per renderer: LSX and Mu-so for HTTPS / Ogg FLAC, LS60 always, Beoplay M3 always at `/cors-proxy/stream/beo` (its own content types). See [docs/radio-cast.md](docs/radio-cast.md) |
 | Google Cast | [`src/cast/`](src/cast/) | Cast discovery, radio playback session (fallback for radio, voice messages), remote volume/transport sync |
 | Voice messages | [`src/voice_upload.rs`](src/voice_upload.rs), [`coordinator/voice.rs`](src/coordinator/voice.rs), [`cast/announce.rs`](src/cast/announce.rs) | App recording: `PUT /audio/cfg/upload/audioupload/add/{file}` (7091) stores the WAV in `voice-uploads/`; `audio/grouped/playuploadedfile/{file}/{zones}` casts it once per zone (TTS volume as minimum), then restarts our Cast radio or the speaker's own live radio (a track stays stopped) |
@@ -89,7 +89,6 @@ When adding or changing playback state behaviour, use this table:
 
 ## Constraints
 
-- **`miniserver` feature** gates Loxone modules in [`src/main.rs`](src/main.rs); use `#[cfg(feature = "miniserver")]` for new Loxone-only code.
 - **Qobuz through the speaker only:** `getservices` lists a virtual Spotify account for Qobuz ([`src/qobuz.rs`](src/qobuz.rs)) while a speaker that browses Qobuz (`browses_qobuz`: Naim, or KEF via its airable Qobuz) is bound; switched off by `qobuz_disabled` (admin Music tab; `browse_backend` then answers `None`); browse goes through the speaker chosen on the admin page (`qobuz_browse_speaker`) while it answers, else a reachable Naim, else a KEF (`getRows`), play through the zone's speaker (`plays_qobuz`) with `play` + `mediaRoles` ([docs/speakers/streamunlimited.md](docs/speakers/streamunlimited.md)). No Qobuz login or web API in the daemon. TuneIn can be switched off too (`tunein_disabled`: no TuneIn in `getradios`, browse or station search; custom streams stay). `getavailableservices` stays `[]`; other Qobuz-era commands (`servicecfg`, `isfollowed`, `queue/*`, …) are kept as routes that return empty stubs so the UI does not error.
 - **Do not commit:** `audioserver-config.json`, legacy `zone-config.json` / `qobuz-config.json`, tokens, `state.json`, `recents/`, `voice-uploads/`, audit logs.
 - **Minimal diffs:** match existing `tracing`, `IoCommand`, `build_wire_result_response` patterns.
@@ -97,7 +96,7 @@ When adding or changing playback state behaviour, use this table:
 
 ## Logging
 
-Use [`tracing`](https://docs.rs/tracing) only — no `println!` / `eprintln!`. Import macros per module:
+Use [`tracing`](https://docs.rs/tracing) only — no `println!` / `eprintln!`. The one exception: live hardware tests (`#[ignore]`, run with `--nocapture`) print what the device answered. Import macros per module:
 
 ```rust
 use tracing::{debug, info, warn, error};

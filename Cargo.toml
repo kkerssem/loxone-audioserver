@@ -24,27 +24,24 @@ rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", 
 # SHA-256, HMAC and random bytes for the KEF authenticated API (already rustls's provider).
 aws-lc-rs = "1"
 
-# Miniserver / remote protocol stack
-matchit = { version = "0.9", optional = true }
-crc32fast = { version = "1", optional = true }
-rand = { version = "0.10", optional = true }
-rsa = { version = "0.10", optional = true, features = ["pkcs1v15"] }
+# Loxone protocol stack (7091 / 7095)
+matchit = { version = "0.9" }
+crc32fast = { version = "1" }
+rand = { version = "0.10" }
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 # rsa 0.10 has no `pem` feature; PEM encoding comes from these (same versions rsa uses).
-pkcs1 = { version = "0.8", optional = true, features = ["pem"] }
-pkcs8 = { version = "0.11", optional = true, features = ["pem"] }
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "aws_lc_rs"], optional = true }
-x509-cert = { version = "0.3", features = ["pem"], optional = true }
-sha2 = { version = "0.11", optional = true }
-sha1 = { version = "0.11", optional = true }
-tower-http = { version = "0.7", features = ["cors"], optional = true }
+pkcs1 = { version = "0.8", features = ["pem"] }
+pkcs8 = { version = "0.11", features = ["pem"] }
+jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+x509-cert = { version = "0.3", features = ["pem"] }
+sha2 = { version = "0.11" }
+sha1 = { version = "0.11" }
+tower-http = { version = "0.7", features = ["cors"] }
 oxicast = { version = "0.0.3", default-features = false, features = ["discovery"] }
 
 [dev-dependencies]
 serial_test = { version = "4", features = ["async"] }
 
-[features]
-default = ["miniserver"]
-miniserver = ["matchit", "crc32fast", "rand", "rsa", "pkcs1", "pkcs8", "jsonwebtoken", "x509-cert", "sha2", "sha1", "tower-http"]
 
 [profile.release]
 strip = true

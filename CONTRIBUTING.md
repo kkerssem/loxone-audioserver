@@ -19,7 +19,6 @@ CI runs `fmt`, instrumented tests/coverage, and `cargo audit` on push/PR to `mai
 
 ## Code conventions
 
-- Loxone integration code belongs behind `#[cfg(feature = "miniserver")]`.
 - New wire commands: route in [`src/remote/router.rs`](src/remote/router.rs), `IoCommand` variant in [`src/remote/mod.rs`](src/remote/mod.rs), handler in [`src/coordinator/`](src/coordinator/mod.rs).
 - Reply envelopes: use [`build_wire_result_response`](src/wire_response.rs) (`{name}_result` before `command`).
 - Prefer unit tests in the same module; wire shapes can use JSON under [`tests/fixtures/`](tests/fixtures/).

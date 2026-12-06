@@ -50,7 +50,7 @@ impl KefAuth {
             .timeout(REQUEST_TIMEOUT)
             .danger_accept_invalid_certs(true)
             .build()
-            .unwrap_or_default();
+            .expect("http client");
         Self {
             http,
             url,
@@ -212,6 +212,38 @@ mod tests {
         again.add_user().await.unwrap();
         again.add_user().await.unwrap();
         assert!(again.user_added.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn the_signature_covers_url_body_nonce_and_time() {
+        let url = "https://192.0.2.21:4430/api/setData";
+        let body = r#"{"path":"p","role":"value","value":1}"#;
+        let nonce = [1, 2, 3, 4, 5, 6];
+        let base = authorization(url, body, &nonce, 1);
+        assert_ne!(
+            base,
+            authorization("https://192.0.2.22:4430/api/setData", body, &nonce, 1)
+        );
+        assert_ne!(
+            base,
+            authorization(url, r#"{"path":"p","role":"value","value":2}"#, &nonce, 1)
+        );
+        assert_ne!(base, authorization(url, body, &[1, 2, 3, 4, 5, 7], 1));
+        assert_ne!(base, authorization(url, body, &nonce, 2));
+        assert_eq!(base, authorization(url, body, &nonce, 1), "deterministic");
+    }
+
+    #[test]
+    fn a_refused_write_is_an_error() {
+        assert!(check("p", reqwest::StatusCode::OK).is_ok());
+        let refused = check(
+            "settings:/mediaPlayer/playMode",
+            reqwest::StatusCode::UNAUTHORIZED,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(refused.contains("401"), "{refused}");
+        assert!(refused.contains("playMode"), "{refused}");
     }
 
     #[test]

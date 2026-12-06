@@ -97,10 +97,7 @@ impl KefLegacy {
         Self {
             control_addr,
             renderer: upnp::Renderer::fixed_v1(&upnp_base),
-            http: reqwest::Client::builder()
-                .timeout(UPNP_TIMEOUT)
-                .build()
-                .unwrap_or_default(),
+            http: crate::net_util::http_client(UPNP_TIMEOUT),
             control: tokio::sync::Mutex::new(()),
             stream: Mutex::new(None),
             wake: WakeTiming::DEFAULT,
@@ -206,6 +203,12 @@ impl KefLegacy {
 
     /// Play a stream URL, after waking the speaker; a speaker that just woke may refuse the
     /// URL or not play it yet, so it is sent again until it plays or the timeout passes.
+    ///
+    /// Not [`crate::upnp::stream::UpnpRadio`]: the LSX must be woken into its Wi-Fi input first and
+    /// then refuses or drops the URL for a while, which needs this retry loop, and its renderer
+    /// is fixed (port 8080) rather than found by SSDP. A stream it cannot play is only logged,
+    /// with no `SpeakerEvent::RadioFailed`: the LSX has no Cast to fall back to (see
+    /// docs/radio-cast.md).
     async fn play_stream(&self, stream: &PlayedStream) -> Result<()> {
         let woke = self.wake_to_wifi().await?;
         let metadata = upnp::didl(

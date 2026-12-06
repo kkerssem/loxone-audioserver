@@ -172,6 +172,12 @@ pub(crate) async fn handle_transport(
 
     if let IoCommand::Volume(_, step) = &cmd {
         let level = volume_target(*step, zone_volume::get(playerid).map(|v| v.level));
+        // Saved first (here, not in the registry, which stays free of I/O): a level that was
+        // not kept is not shown, or the next state would jump back to the stored one.
+        if let Err(e) = zone_volume::set(playerid, level, false) {
+            warn!(player_id = playerid.0, error = %e, "failed to persist zone volume");
+            return Ok(());
+        }
         apply_zone_update(
             registry,
             ZoneUpdate::SetVolume {

@@ -129,7 +129,7 @@ fn router_with<S>(
             .timeout(Duration::from_secs(5))
             .user_agent("loxone-audioserver")
             .build()
-            .unwrap_or_default(),
+            .expect("http client"),
     };
     Router::new()
         .route("/", get(page))

@@ -237,7 +237,8 @@ pub trait SpeakerBackend: Send + Sync {
     async fn status(&self) -> Result<SpeakerStatus>;
     async fn play(&self) -> Result<()>;
     async fn pause(&self) -> Result<()>;
-    /// `level` is 0–100.
+    /// `level` is 0–100. [`SpeakerBackend::run`] clamps it; backends clamp again, as the method
+    /// can be called directly.
     async fn set_volume(&self, level: u8) -> Result<()>;
     async fn power(&self, on: bool) -> Result<()>;
     /// Jump to `seconds` into the current track; speakers without seek refuse it.
