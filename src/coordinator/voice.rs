@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::{
-    cast::{play_announcement, Announcement, CastPlaybackManager},
+    cast::{play_announcement, Announcement, CastDone, CastPlaybackManager},
     config::ZoneConfig,
     player_state::Playerid,
     remote::{IoCommand, PlayOpts},
@@ -150,21 +150,25 @@ impl VoiceMessages {
             .iter()
             .map(|&player_id| (player_id, stopped_radio(cast_manager, player_id)))
             .collect();
-        let radio_zones: Vec<Playerid> = radios
-            .iter()
-            .filter(|(_, radio)| radio.is_some())
-            .map(|(player_id, _)| *player_id)
-            .collect();
-        cast_manager.stop_zones(&radio_zones).await;
-
+        let mut radio_zones = Vec::new();
         for (player_id, radio) in radios {
             // While our Cast radio plays, the speaker's own player shows that stream: nothing
-            // of its own to keep.
-            let speaker = match radio {
-                Some(_) => None,
-                None => speaker_manager.backend(player_id.0),
+            // of its own to keep. The radio is stopped in the background; the message waits
+            // for that before it takes the Cast device.
+            let (speaker, radio_stopped) = match radio {
+                Some(_) => {
+                    radio_zones.push(player_id);
+                    (None, cast_manager.stop_zone(player_id))
+                }
+                None => (speaker_manager.backend(player_id.0), None),
             };
-            spawn_job(player_id, job.clone(), speaker.clone(), self.done.clone());
+            spawn_job(
+                player_id,
+                job.clone(),
+                speaker.clone(),
+                radio_stopped,
+                self.done.clone(),
+            );
             self.zones.insert(
                 player_id.0,
                 ZoneVoice {
@@ -193,7 +197,7 @@ impl VoiceMessages {
         let zone = self.zones.get_mut(&done.player_id.0)?;
         zone.loaded |= done.loaded;
         if let Some(job) = zone.queue.pop_front() {
-            spawn_job(done.player_id, job, None, self.done.clone());
+            spawn_job(done.player_id, job, None, None, self.done.clone());
             return None;
         }
         let zone = self.zones.remove(&done.player_id.0)?;
@@ -289,15 +293,20 @@ fn tts_minimum(player_id: Playerid) -> Option<u8> {
 }
 
 /// Play one message on a zone in the background. `interrupt` is the speaker to keep the
-/// playback of first (the zone's first message only).
+/// playback of first, `radio_stopped` our Cast radio being stopped for it (the zone's first
+/// message only).
 fn spawn_job(
     player_id: Playerid,
     job: Job,
     interrupt: Option<Arc<dyn SpeakerBackend>>,
+    radio_stopped: Option<CastDone>,
     done: mpsc::Sender<VoiceDone>,
 ) {
     tokio::spawn(async move {
         let id = player_id.0;
+        if let Some(radio_stopped) = radio_stopped {
+            radio_stopped.wait().await;
+        }
         if let Some(speaker) = interrupt {
             match speaker.interrupt().await {
                 Ok(resumable) => debug!(

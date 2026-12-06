@@ -126,8 +126,7 @@ pub(crate) async fn play_speaker_station(
             return;
         }
     };
-    if cast_manager.zone_is_radio(playerid.0) {
-        cast_manager.stop_zone(playerid).await.ok();
+    if cast_manager.stop_zone(playerid).is_some() {
         release_cast_zone(
             playerid,
             registry,

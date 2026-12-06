@@ -9,7 +9,7 @@ use super::tunein_api::{
 };
 use tracing::debug;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedRadioStream {
     pub stream_url: String,
     pub title: String,

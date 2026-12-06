@@ -117,7 +117,7 @@ Only the coordinator task writes the registry, and producers publish only throug
 
 ### Radio play flow
 
-A zone with a speaker plays the station on the speaker; a zone without one, or whose speaker cannot play the station, plays it through Cast ([radio-cast.md](radio-cast.md)).
+A zone with a speaker plays the station on the speaker; a zone without one, or whose speaker cannot play the station, plays it through Cast ([radio-cast.md](radio-cast.md)). Cast I/O never runs on the coordinator loop: each Cast radio session is a task of its own that starts the station, reports `Started`, then runs the zone's play / pause / volume / stop in order.
 
 ```mermaid
 sequenceDiagram
@@ -132,10 +132,11 @@ sequenceDiagram
     alt zone has a speaker
         ZC->>Zone: PlayStation (UPnP renderer)
         Zone-->>ZC: status, or RadioFailed
-        ZC->>Cast: play_radio (on RadioFailed, with a cast_device_id)
+        ZC->>Cast: start_radio (on RadioFailed, with a cast_device_id)
     else Cast only
-        ZC->>Cast: play_radio
+        ZC->>Cast: start_radio
     end
+    Cast-->>ZC: CastRemoteUpdate::Started (from the zone's session task)
     ZC-->>Adapter: IoEvent::State
     Adapter-->>UI: audio_event
 ```

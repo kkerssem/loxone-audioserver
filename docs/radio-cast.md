@@ -124,12 +124,13 @@ Volume and transport changes on the Cast receiver are mirrored back to Loxone vi
 | `Disconnected` / listener exit | Force-clear zone (bypass grace) — speaker switched source or Cast link lost |
 
 - Muted receiver → UI shows `volume: 0` (stored level kept for unmute)
-- Per-zone volume is persisted in `audioserver-config.json` (`players[].volume_level` / `volume_muted`) and survives audioserver restart; `play_radio` restores the saved level on Cast load
+- Per-zone volume is persisted in `audioserver-config.json` (`players[].volume_level` / `volume_muted`) and survives audioserver restart; a Cast radio start restores the saved level on Cast load
 - Miniserver `audio/cfg/volumes` only **seeds** zones with no saved level yet — it does not overwrite user-adjusted volume
 - Loxone-initiated volume/play/pause still drives Cast; echo events are deduped in [`ZoneRegistry`](../src/zone_registry.rs) before fan-out
 - Stale Cast receiver volume echoes (arriving late after a UI volume step) are ignored for 2s so slow repeated volume presses do not jump backward
 - Spurious `SessionEnded` (receiver app flicker, idle media status) during active playback no longer flashes “no music selected” — the registry ignores `Clear` while Cast still owns the zone within the grace window
-- If Cast transport fails (stale session after speaker source switch), the coordinator force-clears the zone and publishes idle so the user can start radio again
+- Starting, transport and stopping run on the zone's Cast session task, off the coordinator loop: the coordinator updates the zone at once and queues the operation; a new session (or a voice message) waits until the previous one has let go of the device
+- If Cast transport fails (stale session after speaker source switch), the session task ends the session and the coordinator force-clears the zone and publishes idle so the user can start radio again
 - **Limitation:** some speakers adjust local amp volume without updating Cast receiver volume — not visible to the audioserver
 
 ## Multi-client UI sync

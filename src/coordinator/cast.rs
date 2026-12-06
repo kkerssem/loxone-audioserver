@@ -69,38 +69,6 @@ pub(crate) fn fanout_cast_radio_from_manager(
     );
 }
 
-/// Drop a dead Cast session and publish idle when transport to the speaker fails.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn reset_cast_zone_on_failure(
-    playerid: Playerid,
-    op: &str,
-    error: &anyhow::Error,
-    cast_manager: &mut CastPlaybackManager,
-    registry: &mut ZoneRegistry,
-    zones: &[ZoneDescriptor],
-    audioserver_serial: &str,
-    cover_proxy_base: &str,
-    events: &broadcast::Sender<IoEvent>,
-) {
-    warn!(
-        player_id = playerid.0,
-        op,
-        error = %error,
-        "cast transport failed; resetting radio zone"
-    );
-    if cast_manager.zone_is_radio(playerid.0) {
-        let _ = cast_manager.take_zone_on_session_end(playerid.0);
-    }
-    release_cast_zone(
-        playerid,
-        registry,
-        zones,
-        audioserver_serial,
-        cover_proxy_base,
-        events,
-    );
-}
-
 /// Hand a zone whose Cast radio session is gone back to idle and publish it, so the App stops
 /// showing the station and speaker statuses are mirrored again.
 pub(crate) fn release_cast_zone(
@@ -123,7 +91,7 @@ pub(crate) fn release_cast_zone(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn handle_cast_remote_update(
+pub(crate) fn handle_cast_remote_update(
     update: CastRemoteUpdate,
     cast_manager: &mut CastPlaybackManager,
     registry: &mut ZoneRegistry,
@@ -211,6 +179,38 @@ pub(crate) async fn handle_cast_remote_update(
             publish_zone_state(registry, state, PlaybackSource::Idle, events);
             let _ = runtime;
         }
+        CastRemoteUpdate::Started {
+            player_id,
+            session,
+            result,
+        } => match cast_manager.session_started(player_id, session, result) {
+            Ok(true) => fanout_cast_radio_from_manager(
+                Playerid(player_id),
+                cast_manager,
+                registry,
+                zones,
+                audioserver_serial,
+                cover_proxy_base,
+                events,
+            ),
+            Ok(false) => debug!(
+                player_id,
+                session, "ignored start of a replaced cast session"
+            ),
+            Err(e) => {
+                // Not playing after all: give the zone back, or the speaker's own playback
+                // would stay hidden behind a Cast session that never started.
+                warn!(player_id, error = %e, "cast radio start failed");
+                release_cast_zone(
+                    Playerid(player_id),
+                    registry,
+                    zones,
+                    audioserver_serial,
+                    cover_proxy_base,
+                    events,
+                );
+            }
+        },
     }
 }
 
@@ -430,6 +430,50 @@ mod radio_status_tests {
         assert!(state
             .cover_url
             .starts_with("http://192.168.1.50:7091/cors-proxy?url="));
+    }
+
+    #[tokio::test]
+    async fn a_reported_start_publishes_the_station_and_a_stale_one_is_ignored() {
+        let (cast_tx, _cast_rx) = mpsc::channel(8);
+        let mut manager = CastPlaybackManager::new(cast_tx);
+        manager.start_radio(Playerid(3), "not a station", 40);
+        let session = manager.radio_session(3).unwrap();
+        let (events, mut rx) = broadcast::channel(8);
+        let mut registry = ZoneRegistry::new();
+        let runtime = LoxoneRuntimeState::default();
+        let mut handle = |update, manager: &mut CastPlaybackManager| {
+            handle_cast_remote_update(
+                update,
+                manager,
+                &mut registry,
+                &[],
+                &runtime,
+                "504f94ff1bb3",
+                "http://10.0.0.1:7091",
+                &events,
+            )
+        };
+        handle(
+            CastRemoteUpdate::Started {
+                player_id: 3,
+                session: session + 1,
+                result: Ok(sample_resolved()),
+            },
+            &mut manager,
+        );
+        assert!(recv_state_helper(&mut rx).is_none(), "stale start ignored");
+        handle(
+            CastRemoteUpdate::Started {
+                player_id: 3,
+                session,
+                result: Ok(sample_resolved()),
+            },
+            &mut manager,
+        );
+        let state = recv_state_helper(&mut rx).expect("station published");
+        assert_eq!(state.title, "NPO 3FM");
+        assert_eq!(state.volume, 40.0);
+        assert!(registry.is_cast_owned(Playerid(3)));
     }
 
     #[test]

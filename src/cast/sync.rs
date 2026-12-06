@@ -1,9 +1,10 @@
 //! Cast receiver → Loxone sync (volume, transport, session end).
 
 use crate::player_state::Mode;
+use crate::radio::ResolvedRadioStream;
 use oxicast::{CastApp, MediaStatus, PlayerState as CastPlayerState, ReceiverStatus};
 
-/// Remote change reported by a per-zone Cast listener.
+/// Remote change reported by a per-zone Cast listener or session task.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CastRemoteUpdate {
     Volume {
@@ -23,6 +24,12 @@ pub enum CastRemoteUpdate {
         /// Bypass registry grace when the Cast link is definitely gone.
         force: bool,
     },
+    /// A session task started its station (the resolved stream) or failed to (the error).
+    Started {
+        player_id: usize,
+        session: u64,
+        result: Result<ResolvedRadioStream, String>,
+    },
 }
 
 impl CastRemoteUpdate {
@@ -30,7 +37,8 @@ impl CastRemoteUpdate {
         match self {
             Self::Volume { player_id, .. }
             | Self::Transport { player_id, .. }
-            | Self::SessionEnded { player_id, .. } => *player_id,
+            | Self::SessionEnded { player_id, .. }
+            | Self::Started { player_id, .. } => *player_id,
         }
     }
 }
@@ -123,6 +131,11 @@ mod tests {
                 player_id: 3,
                 session: 1,
                 force: false,
+            },
+            CastRemoteUpdate::Started {
+                player_id: 3,
+                session: 1,
+                result: Err("no cast device".into()),
             },
         ];
         assert!(updates.iter().all(|u| u.player_id() == 3));

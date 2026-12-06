@@ -444,9 +444,7 @@ pub async fn run(
                     &mut cast_manager,
                     &speaker_manager,
                     &mut registry,
-                )
-                .await
-                {
+                ) {
                     warn!(error = %e, "remote transport command failed");
                 }
                 if let Some((pid, was_cast)) = zone {
@@ -468,8 +466,7 @@ pub async fn run(
                         &mac_id,
                         &cover_proxy_base,
                         &events,
-                    )
-                    .await;
+                    );
                     refresh_speaker_if_cast_released(&registry, &speaker_manager, pid, was_cast);
                 }
             }
@@ -484,8 +481,7 @@ pub async fn run(
                         &mut cast_manager,
                         &speaker_manager,
                         &mut registry,
-                    )
-                    .await;
+                    );
                 }
             }
             event = speaker_rx.recv() => {
@@ -493,14 +489,9 @@ pub async fn run(
                     transport::speaker_radio_failed(
                         Playerid(player_id),
                         &audiopath,
-                        &zones,
-                        &mac_id,
-                        &events,
-                        &cover_proxy_base,
                         &mut cast_manager,
                         &mut registry,
-                    )
-                    .await;
+                    );
                 } else if let Some(event) = event {
                     speaker::handle_speaker_event(
                         event,
@@ -523,7 +514,7 @@ pub async fn run(
 /// stopped for it at the volume it had, then re-read the speaker so the zone shows what plays.
 /// A failed radio restart releases the zone again, so it is not left marked as Cast radio.
 #[allow(clippy::too_many_arguments)]
-async fn voice_done(
+fn voice_done(
     restore: Option<voice::Restore>,
     zones: &[ZoneDescriptor],
     mac_id: &str,
@@ -551,9 +542,7 @@ async fn voice_done(
                 cast_manager,
                 speaker_manager,
                 registry,
-            )
-            .await
-            {
+            ) {
                 warn!(player_id = player_id.0, error = %e, "radio restart after voice message failed");
                 if !cast_manager.zone_is_radio(player_id.0) {
                     cast::release_cast_zone(

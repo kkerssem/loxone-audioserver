@@ -12,6 +12,6 @@ mod sync;
 pub use announce::{play_announcement, Announcement};
 pub use device::CastDeviceInfo;
 pub use id::cast_device_ids_match;
-pub use manager::CastPlaybackManager;
+pub use manager::{CastDone, CastPlaybackManager};
 pub use matcher::{known_cast_devices, warm_known_cast_devices};
 pub use sync::CastRemoteUpdate;
