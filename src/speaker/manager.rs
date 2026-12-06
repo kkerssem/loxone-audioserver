@@ -98,6 +98,10 @@ struct ZoneShared {
 /// late; a quick second step must not start from the old level and get lost.
 pub(crate) const VOLUME_SETTLE: Duration = Duration::from_secs(3);
 
+/// How long after a skip a polled position is held to the time since the skip. The track
+/// starts at 0:00, but a speaker goes on reporting the old position for a moment.
+const TRACK_START_SETTLE: Duration = Duration::from_secs(3);
+
 struct ZoneSpeaker {
     target: ZoneSpeakerTarget,
     shared: Arc<ZoneShared>,
@@ -231,6 +235,7 @@ impl SpeakerManager {
                 timing: self.timing,
                 failures: 0,
                 fast_until: None,
+                track_start: None,
             }
             .run(command_rx),
         );
@@ -372,6 +377,8 @@ struct ZoneTask {
     timing: PollTiming,
     failures: u32,
     fast_until: Option<Instant>,
+    /// When a skip started a track: see [`TRACK_START_SETTLE`].
+    track_start: Option<Instant>,
 }
 
 /// Volume steps already waiting behind `command` replace it: only the last level matters, and
@@ -431,8 +438,9 @@ impl ZoneTask {
         let polled = tokio::time::timeout(self.timing.request_timeout, self.backend.status()).await;
         let player_id = self.player_id;
         let status = match polled {
-            Ok(Ok(status)) => {
+            Ok(Ok(mut status)) => {
                 self.failures = 0;
+                self.hold_track_start(&mut status);
                 status
             }
             failed => {
@@ -520,6 +528,14 @@ impl ZoneTask {
                 self.poll().await;
                 true
             }
+            // Show the new track at 0:00 at once, not when the speaker catches up.
+            Ok(()) if matches!(command, SpeakerCommand::Skip(_)) => {
+                let now = Instant::now();
+                self.track_start = Some(now);
+                self.fast_until = Some(now + self.timing.after_command_window);
+                self.poll().await;
+                true
+            }
             Ok(()) => {
                 // Play / pause / power: the speaker reports the new state a moment late.
                 self.fast_until = Some(Instant::now() + self.timing.after_command_window);
@@ -528,6 +544,21 @@ impl ZoneTask {
                 }
                 false
             }
+        }
+    }
+
+    /// Right after a skip, a position past the time since the skip is the old track's: report
+    /// the time since instead, until the speaker agrees or [`TRACK_START_SETTLE`] passes.
+    fn hold_track_start(&mut self, status: &mut SpeakerStatus) {
+        let Some(at) = self.track_start else {
+            return;
+        };
+        let since = at.elapsed();
+        let expected = since.as_secs() as i64;
+        if since < TRACK_START_SETTLE && status.position_s > expected + 1 {
+            status.position_s = expected;
+        } else {
+            self.track_start = None;
         }
     }
 
@@ -870,6 +901,32 @@ mod tests {
         manager.command(3, SpeakerCommand::Seek(95)).unwrap();
         status_matching(&mut rx, |s| s.position_s == 95).await;
         assert_eq!(fake.commands(), vec![SpeakerCommand::Seek(95)]);
+    }
+
+    #[tokio::test]
+    async fn a_skip_shows_the_track_from_its_start_at_once() {
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
+            mode: Some(Mode::Play),
+            duration_s: 240,
+            position_s: 80,
+            ..Default::default()
+        });
+        let (mut manager, mut rx) = manager_with(&fake, fast());
+        manager.sync(&[target(3, "naim")]);
+        next_status(&mut rx).await;
+
+        // The fake keeps reporting 80 s, like a speaker that has not caught up yet.
+        manager.command(3, SpeakerCommand::Skip(false)).unwrap();
+        status_matching(&mut rx, |s| s.position_s == 0).await;
+        assert_eq!(fake.commands(), vec![SpeakerCommand::Skip(false)]);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert_eq!(manager.last_status(3).unwrap().position_s, 0, "still held");
+
+        // Once the speaker reports the new track's position, its positions count again.
+        fake.set_position(1);
+        status_matching(&mut rx, |s| s.position_s == 1).await;
+        fake.set_position(50);
+        status_matching(&mut rx, |s| s.position_s == 50).await;
     }
 
     #[tokio::test]

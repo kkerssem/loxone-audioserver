@@ -381,6 +381,10 @@ pub(crate) mod fake {
             })
         }
 
+        pub fn set_position(&self, seconds: i64) {
+            self.status.lock().unwrap().position_s = seconds;
+        }
+
         pub fn set_failing(&self, fail: bool) {
             *self.fail.lock().unwrap() = fail;
         }
