@@ -6,8 +6,6 @@ pub struct CastDeviceInfo {
     pub port: u16,
     pub friendly_name: String,
     pub device_id: String,
-    #[allow(dead_code)]
-    pub model: Option<String>,
 }
 
 impl CastDeviceInfo {
@@ -31,7 +29,6 @@ mod tests {
             port: 0,
             friendly_name: "Speaker".into(),
             device_id: "abc".into(),
-            model: None,
         };
         assert_eq!(dev.control_addr(), ("192.168.1.10".into(), 8009));
     }
@@ -43,7 +40,6 @@ mod tests {
             port: 8010,
             friendly_name: "Speaker".into(),
             device_id: "abc".into(),
-            model: None,
         };
         assert_eq!(dev.control_addr(), ("192.168.1.10".into(), 8010));
     }

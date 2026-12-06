@@ -7,9 +7,6 @@ use serde_json::Value as JsonValue;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Mode {
-    /// Loxone “buffering” mode (used when Miniserver pushes live playback state).
-    #[allow(dead_code)]
-    Buffer,
     Play,
     Pause,
     #[default]
@@ -22,7 +19,6 @@ impl Serialize for Mode {
         S: Serializer,
     {
         let s = match self {
-            Mode::Buffer => "buffer",
             Mode::Play => "play",
             Mode::Pause => "pause",
             Mode::Stop => "stop",
@@ -56,22 +52,20 @@ pub struct PlayerState {
     pub artist: String,
     pub audiopath: String,
     pub audiotype: u8,
-    #[serde(rename = "clientState", default = "default_client_state")]
+    #[serde(rename = "clientState")]
     pub client_state: String,
-    #[serde(rename = "coverurl", default)]
+    #[serde(rename = "coverurl")]
     pub cover_url: String,
     /// Not on the wire: added to the proxied `coverurl` so the App reloads a cover whose
     /// source URL is unchanged (a restarted radio stream). Empty when unknown.
     #[serde(skip)]
     pub cover_revision: String,
-    #[serde(default)]
     pub duration: u32,
-    #[serde(rename = "equalizerSettings", default = "default_equalizer_settings")]
+    #[serde(rename = "equalizerSettings")]
     pub equalizer_settings: String,
     pub mode: Mode,
-    #[serde(default)]
     pub name: String,
-    #[serde(rename = "parent", default = "default_parent")]
+    #[serde(rename = "parent")]
     pub parent: JsonValue,
     pub plrepeat: u8,
     pub plshuffle: u8,
@@ -81,37 +75,24 @@ pub struct PlayerState {
     pub power_state: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub players: Vec<Player>,
-    #[serde(default)]
     pub qindex: u32,
     /// V2 `QueueScreenTemplate` `currentQId` — queue row `unique_id` for the playing item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub qid: Option<String>,
-    #[serde(rename = "queueAuthority", default = "default_queue_authority")]
+    #[serde(rename = "queueAuthority")]
     pub queue_authority: String,
-    #[serde(rename = "sourceName", default)]
+    #[serde(rename = "sourceName")]
     pub source_name: String,
-    #[serde(default)]
     pub station: String,
-    #[serde(default)]
     pub time: i64,
     pub title: String,
-    #[serde(rename = "type", default = "default_zone_type")]
+    #[serde(rename = "type")]
     pub zone_type: u8,
     pub volume: f32,
-    #[serde(rename = "syncedzones", default)]
+    #[serde(rename = "syncedzones")]
     pub syncedzones: Vec<usize>,
-    #[serde(rename = "mastervolume", default)]
+    #[serde(rename = "mastervolume")]
     pub mastervolume: f32,
-}
-
-#[allow(dead_code)]
-fn default_client_state() -> String {
-    "on".to_string()
-}
-
-#[allow(dead_code)]
-fn default_zone_type() -> u8 {
-    3
 }
 
 fn default_equalizer_settings() -> String {
@@ -250,7 +231,7 @@ pub fn set_loxone_runtime_volumes(volumes: Vec<(usize, f32)>) {
     }
 }
 
-/// Default zone volume for Loxone UI shells (persisted in zone-config.json when built with miniserver).
+/// Default zone volume for Loxone UI shells (persisted in audioserver-config.json).
 pub fn loxone_default_volume(playerid: Playerid) -> Option<f32> {
     #[cfg(feature = "miniserver")]
     {
@@ -329,8 +310,10 @@ mod tests {
 
     #[test]
     fn apply_protocol_defaults_fills_shell_fields() {
-        let mut state = PlayerState::default();
-        state.playerid = Playerid(1);
+        let mut state = PlayerState {
+            playerid: Playerid(1),
+            ..Default::default()
+        };
         state.apply_protocol_defaults(Some("Utility Room"), Some(10.0));
         assert_eq!(state.players, vec![Player { playerid: 1 }]);
         assert_eq!(state.name, "Utility Room");

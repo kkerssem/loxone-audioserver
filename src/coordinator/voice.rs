@@ -249,10 +249,7 @@ fn stopped_radio(cast_manager: &CastPlaybackManager, player_id: Playerid) -> Opt
 pub(crate) fn radio_restart_commands(player_id: Playerid, radio: StoppedRadio) -> Vec<IoCommand> {
     let mut commands = vec![IoCommand::Play(
         player_id,
-        Some(PlayOpts {
-            id: radio.station,
-            session_token: String::new(),
-        }),
+        Some(PlayOpts { id: radio.station }),
     )];
     if let Some(level) = radio.volume {
         commands.push(IoCommand::Volume(

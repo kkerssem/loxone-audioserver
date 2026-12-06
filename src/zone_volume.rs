@@ -73,15 +73,6 @@ pub fn set_level(playerid: Playerid, level: u8) -> anyhow::Result<()> {
     })
 }
 
-#[allow(dead_code)]
-pub fn set_muted(playerid: Playerid, muted: bool) -> anyhow::Result<()> {
-    ZoneConfig::update(|config| {
-        let player = config.ensure_player_stub(playerid.0);
-        player.volume_muted = muted;
-        Ok(())
-    })
-}
-
 pub fn set(playerid: Playerid, level: u8, muted: bool) -> anyhow::Result<()> {
     let level = level.min(100);
     ZoneConfig::update(|config| {

@@ -167,12 +167,14 @@ pub fn is_zone_transport(command: &str) -> bool {
     zone_transport_router().at(command).is_ok()
 }
 
+/// The `{name}_result` key for `command`: its last word segment, skipping ids and audiopaths
+/// (`tunein:station:s1`).
 pub fn infer_result_name(command: &str) -> String {
     command
         .split('/')
         .filter(|s| !s.is_empty())
         .rev()
-        .find(|s| s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()))
+        .find(|s| s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && !s.contains(':'))
         .unwrap_or("response")
         .to_string()
 }

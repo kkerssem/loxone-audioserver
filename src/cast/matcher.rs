@@ -96,11 +96,7 @@ fn merge_cast_devices(known: &mut Vec<CastDeviceInfo>, found: &[CastDeviceInfo])
 
 /// Browse the LAN and return the zone's Cast device (`cast_device_id`). The devices found are
 /// remembered for [`known_cast_device`].
-pub async fn resolve_cast_device(
-    player_id: usize,
-    _zones: &[(usize, String)],
-    timeout: Duration,
-) -> Result<CastDeviceInfo> {
+pub async fn resolve_cast_device(player_id: usize, timeout: Duration) -> Result<CastDeviceInfo> {
     let configured_id = configured_cast_id(player_id)?;
     let configured_id = configured_id.as_str();
 
@@ -148,7 +144,6 @@ mod tests {
             port: 8009,
             friendly_name: name.into(),
             device_id: id.into(),
-            model: None,
         }
     }
 

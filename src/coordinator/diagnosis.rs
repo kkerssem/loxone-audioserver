@@ -157,7 +157,7 @@ fn playing_text(live: Option<&ZoneLive>) -> String {
         return "nothing".to_string();
     };
     let mode = match status.mode {
-        Some(Mode::Play | Mode::Buffer) => "playing",
+        Some(Mode::Play) => "playing",
         Some(Mode::Pause) => "paused",
         Some(Mode::Stop) | None => return "nothing".to_string(),
     };
@@ -213,8 +213,9 @@ fn speaker_binding(
     let status = live.and_then(|l| l.speaker.as_ref());
     if !polled {
         problems.push(format!(
-            "{label}: {} speakers are not supported yet",
-            target.kind.as_str()
+            "{label}: {} speaker at {} is not polled yet",
+            target.kind.as_str(),
+            target.host
         ));
     } else if status.is_some_and(|s| s.power == SpeakerPower::Unreachable) {
         problems.push(format!(
@@ -462,7 +463,6 @@ mod tests {
             port: 8009,
             friendly_name: name.into(),
             device_id: id.into(),
-            model: None,
         }
     }
 
@@ -600,7 +600,7 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_kind_and_cast_radio_are_reported() {
+    fn unpolled_speaker_and_cast_radio_are_reported() {
         let mut old = player(1, "Den");
         old.speaker_host = Some("10.0.0.5".into());
         old.speaker_kind = Some("kef_legacy".into());
@@ -628,7 +628,7 @@ mod tests {
         // No browse result yet: an unknown Cast device is not reported as missing.
         assert_eq!(
             v["problems"],
-            json!(["zone 1 (Den): kef_legacy speakers are not supported yet"])
+            json!(["zone 1 (Den): kef_legacy speaker at 10.0.0.5 is not polled yet"])
         );
         assert_eq!(v["zones"][0]["cast_device"]["found"], false);
         assert_eq!(v["zones"][0]["playing"], "cast radio tunein:station:s1");

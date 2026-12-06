@@ -300,7 +300,7 @@ impl CastPlaybackManager {
     }
 
     /// Returns true when a Cast receiver echo should be dropped (stale vs last local command).
-    pub fn is_stale_volume_echo(&self, player_id: usize, level: u8, _muted: bool) -> bool {
+    pub fn is_stale_volume_echo(&self, player_id: usize, level: u8) -> bool {
         let Some(zone) = self.zones.get(&player_id) else {
             return true;
         };
@@ -320,7 +320,7 @@ impl CastPlaybackManager {
     }
 
     /// Clear the echo guard when Cast confirms the last local volume command.
-    pub fn confirm_volume_echo(&mut self, player_id: usize, level: u8, _muted: bool) {
+    pub fn confirm_volume_echo(&mut self, player_id: usize, level: u8) {
         let should_clear = self
             .zones
             .get(&player_id)

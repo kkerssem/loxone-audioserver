@@ -281,7 +281,6 @@ impl Api {
                 playerid,
                 Some(PlayOpts {
                     id: audiopath_for_playback(&fav.audiopath),
-                    session_token: self.session_token.clone(),
                 }),
             ),
         };

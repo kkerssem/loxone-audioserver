@@ -368,7 +368,7 @@ mod tests {
         let response: CategoryRowsResponse =
             serde_json::from_str(&fixture("browse_root.json")).expect("browse_root.json");
         assert!(!response.body.is_empty());
-        assert!(response.body[0].text.len() > 0);
+        assert!(!response.body[0].text.is_empty());
     }
 
     #[test]

@@ -345,6 +345,20 @@ mod tests {
         assert_eq!(xml_field(xml, "missing"), None);
         assert_eq!(xml_escape("a&<b>\"'"), "a&amp;&lt;b&gt;&quot;&apos;");
         assert_eq!(xml_unescape(&xml_escape("a&<b>")), "a&<b>");
+        // A tag that prefixes another (`Track` / `TrackURI`) only matches itself.
+        assert_eq!(
+            xml_field("<Track>1</Track><TrackURI>u</TrackURI>", "Track").as_deref(),
+            Some("1")
+        );
+        assert_eq!(xml_field("<TrackURI>u</TrackURI>", "Track"), None);
+        // A real GetPositionInfo answer (KEF LSX): metadata nested as escaped DIDL.
+        let body = include_str!("../../tests/fixtures/speakers/lsx_upnp_position_playing.xml");
+        let meta = xml_field(body, "TrackMetaData").unwrap();
+        assert_eq!(
+            xml_field(&meta, "dc:title").as_deref(),
+            Some("Radio 2 & more")
+        );
+        assert_eq!(xml_field(body, "RelTime").as_deref(), Some("0:00:05"));
     }
 
     #[test]
@@ -359,6 +373,9 @@ mod tests {
         assert!(d.contains("<upnp:albumArtURI>http://c/x.jpg</upnp:albumArtURI>"));
         assert!(d.contains("protocolInfo=\"http-get:*:audio/aac:*\""));
         assert!(didl("t", "", "u", "").contains("http-get:*:audio/mpeg:*"));
+        let d = didl("t", "", "http://example.org/live?x=1&y=2", "audio/aac");
+        assert!(d.contains(">http://example.org/live?x=1&amp;y=2</res>"));
+        assert!(d.contains("audioBroadcast"));
     }
 
     #[test]

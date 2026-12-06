@@ -75,7 +75,6 @@ impl Api {
         let opts = BrowseOpts {
             id: id.to_string(),
             sender,
-            session_token: self.session_token.clone(),
             start,
         };
         self.sender.send(IoCommand::GetMediaFolder(opts)).await?;

@@ -831,7 +831,7 @@ To add greyed-out skip buttons later: extend `PlayerState` with optional `pbr`, 
 | [`src/zone_transport.rs`](../src/zone_transport.rs) | Shared `audio/{id}/*` transport (7095 + 7091) |
 | [`src/command_audit.rs`](../src/command_audit.rs) | Per-port inbound logging (`LOXONE_AUDIT=1` file) |
 | [`docs/traffic-paths.md`](traffic-paths.md) | 7095 vs 7091 routing matrix + capture how-to |
-| [`src/coordinator.rs`](../src/coordinator/mod.rs) | Config commands, connect/live `audio_event` |
+| [`src/coordinator/`](../src/coordinator/mod.rs) | Config commands, connect/live `audio_event` |
 | [`src/player_state.rs`](../src/player_state.rs) | Zone JSON shape |
 | [`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt) | Reference Wireshark export |
 

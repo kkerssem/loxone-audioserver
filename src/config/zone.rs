@@ -112,7 +112,7 @@ pub struct PlayerMapping {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_host: Option<String>,
     /// Speaker API for a manual `speaker_host` that mDNS cannot see:
-    /// `kef_stream800`, `naim_stream800` or `kef_legacy`.
+    /// `kef_stream800`, `naim_stream800`, `kef_legacy` or `beo`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_kind: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

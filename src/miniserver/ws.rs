@@ -283,7 +283,6 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                 }
                             }
                         },
-                        _ => {}
                     },
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(

@@ -324,8 +324,8 @@ pub trait SpeakerBackend: Send + Sync {
     }
 }
 
-/// Build the backend for a speaker kind at `host`, or `None` when that kind has no
-/// implementation.
+/// Build the backend for a speaker kind at `host`. Every kind has one; the `Option` lets the
+/// manager's connector (and its test fakes) decline a speaker.
 pub fn connect_backend(kind: SpeakerKind, host: &str) -> Option<Arc<dyn SpeakerBackend>> {
     use stream800::{Stream800, Vendor};
     match kind {

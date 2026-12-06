@@ -39,7 +39,8 @@ pub(crate) async fn handle_transport(
     if let IoCommand::Play(_, Some(opts)) = &cmd {
         if is_radio_audiopath(&opts.id) {
             if speaker_plays_radio(playerid, speaker_manager) {
-                // The speaker plays the station itself (no Cast device): its polls show it.
+                // The speaker plays the station on its UPnP renderer (Cast is only the fallback):
+                // its polls show it.
                 if cast_manager.zone_is_radio(playerid.0) {
                     cast_manager.stop_zone(playerid).await.ok();
                     cast::release_cast_zone(
@@ -384,7 +385,6 @@ mod tests {
                 Playerid(4),
                 Some(PlayOpts {
                     id: "qobuz:track:1".into(),
-                    session_token: String::new(),
                 }),
             ),
             &mut registry,
@@ -406,13 +406,7 @@ mod tests {
     }
 
     fn radio_play(player: usize, id: &str) -> IoCommand {
-        IoCommand::Play(
-            Playerid(player),
-            Some(PlayOpts {
-                id: id.into(),
-                session_token: String::new(),
-            }),
-        )
+        IoCommand::Play(Playerid(player), Some(PlayOpts { id: id.into() }))
     }
 
     #[test]

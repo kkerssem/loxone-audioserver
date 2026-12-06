@@ -133,7 +133,7 @@ impl AudioserverConfigFile {
         Ok(out)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn save(&self) -> Result<()> {
         let preserved = Self::load_preserved_from_disk();
         *CACHE.write().expect("config lock") = self.clone();

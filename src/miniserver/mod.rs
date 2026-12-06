@@ -600,6 +600,37 @@ pub fn audioserver_spki_fingerprint(public_key: &RsaPublicKey) -> Option<String>
 }
 
 #[cfg(test)]
+impl Api {
+    fn miniserver_time_reply(command: &str, time: &str, millis: i64) -> String {
+        build_wire_result_response(
+            &format!("{time}_result"),
+            json!(millis),
+            Some(crate::loxone_wire::strip_param(command, time)),
+            &[],
+        )
+        .unwrap()
+    }
+
+    fn test_api(expected_session_token: &str) -> Self {
+        use crate::loxone_config::AudioserverConfig;
+        use std::collections::HashMap;
+
+        let (from_api, _rx) = mpsc::channel(1);
+        let key_pair = Arc::new(crate::app_config::load_keys().expect("test RSA key pair"));
+        Self::new(
+            from_api,
+            [HashMap::from([(
+                "504F94FF1BB3".to_string(),
+                AudioserverConfig::default(),
+            )])],
+            crc32_hex(b"[]"),
+            expected_session_token.to_string(),
+            key_pair,
+        )
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
@@ -796,37 +827,5 @@ mod tests {
         process_command(&mut api, &format!("secure/init/{jwt}")).await;
         assert!(api.secure.last_init.is_some());
         assert_eq!(api.secure.last_init.as_ref().unwrap().session_token, token);
-    }
-}
-
-impl Api {
-    #[cfg(test)]
-    fn miniserver_time_reply(command: &str, time: &str, millis: i64) -> String {
-        build_wire_result_response(
-            &format!("{time}_result"),
-            json!(millis),
-            Some(&crate::loxone_wire::strip_param(command, time)),
-            &[],
-        )
-        .unwrap()
-    }
-
-    #[cfg(test)]
-    fn test_api(expected_session_token: &str) -> Self {
-        use crate::loxone_config::AudioserverConfig;
-        use std::collections::HashMap;
-
-        let (from_api, _rx) = mpsc::channel(1);
-        let key_pair = Arc::new(crate::app_config::load_keys().expect("test RSA key pair"));
-        Self::new(
-            from_api,
-            [HashMap::from([(
-                "504F94FF1BB3".to_string(),
-                AudioserverConfig::default(),
-            )])],
-            crc32_hex(b"[]"),
-            expected_session_token.to_string(),
-            key_pair,
-        )
     }
 }
