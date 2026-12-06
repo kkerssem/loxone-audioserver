@@ -41,7 +41,8 @@ pub(crate) fn handle_transport(
             if speaker_plays_radio(playerid, speaker_manager) {
                 // The speaker plays the station on its UPnP renderer (Cast is only the fallback):
                 // its polls show it.
-                if cast_manager.stop_zone(playerid).is_some() {
+                let cast_stopped = cast_manager.stop_zone(playerid);
+                if cast_stopped.is_some() {
                     cast::release_cast_zone(
                         playerid,
                         registry,
@@ -51,9 +52,17 @@ pub(crate) fn handle_transport(
                         events,
                     );
                 }
-                let media = serde_json::json!({ "audiopath": opts.id });
-                speaker_manager
-                    .command(playerid.0, SpeakerCommand::PlayStation(Arc::new(media)))?;
+                let play = SpeakerCommand::PlayStation(Arc::new(
+                    serde_json::json!({ "audiopath": opts.id }),
+                ));
+                // Started once our Cast session has let go of the speaker, or the late stop
+                // interrupts the station.
+                match cast_stopped {
+                    Some(stopped) => {
+                        speaker_manager.command_after(playerid.0, vec![play], stopped.wait())?
+                    }
+                    None => speaker_manager.command(playerid.0, play)?,
+                }
                 return Ok(());
             }
             play_cast_radio(playerid, &opts.id, cast_manager, registry);

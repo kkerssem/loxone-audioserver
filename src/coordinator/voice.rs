@@ -146,21 +146,18 @@ impl VoiceMessages {
             }
         }
 
-        let radios: Vec<(Playerid, Option<StoppedRadio>)> = idle
-            .iter()
-            .map(|&player_id| (player_id, stopped_radio(cast_manager, player_id)))
-            .collect();
         let mut radio_zones = Vec::new();
-        for (player_id, radio) in radios {
-            // While our Cast radio plays, the speaker's own player shows that stream: nothing
-            // of its own to keep. The radio is stopped in the background; the message waits
-            // for that before it takes the Cast device.
-            let (speaker, radio_stopped) = match radio {
-                Some(_) => {
-                    radio_zones.push(player_id);
-                    (None, cast_manager.stop_zone(player_id))
-                }
-                None => (speaker_manager.backend(player_id.0), None),
+        for player_id in idle {
+            // While our Cast radio plays (or starts), the speaker's own player shows that
+            // stream: nothing of its own to keep. The radio is stopped in the background; the
+            // message waits for that before it takes the Cast device. Only a station that
+            // already played is restarted afterwards.
+            let radio = stopped_radio(cast_manager, player_id);
+            let (speaker, radio_stopped) = if cast_manager.zone_is_radio(player_id.0) {
+                radio_zones.push(player_id);
+                (None, cast_manager.stop_zone(player_id))
+            } else {
+                (speaker_manager.backend(player_id.0), None)
             };
             spawn_job(
                 player_id,
@@ -238,6 +235,9 @@ impl VoiceMessages {
 }
 
 fn stopped_radio(cast_manager: &CastPlaybackManager, player_id: Playerid) -> Option<StoppedRadio> {
+    if cast_manager.is_starting(player_id.0) {
+        return None;
+    }
     cast_manager
         .radio_audiopath(player_id.0)
         .map(|station| StoppedRadio {
@@ -522,6 +522,14 @@ mod tests {
             "no zone plays"
         );
         assert!(h.interruptions().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_radio_still_starting_is_not_restarted_after_the_message() {
+        let (cast_tx, _cast_rx) = mpsc::channel(4);
+        let mut cast_manager = CastPlaybackManager::new(cast_tx);
+        cast_manager.start_radio(Playerid(4), "not a station", 30);
+        assert!(stopped_radio(&cast_manager, Playerid(4)).is_none());
     }
 
     #[test]

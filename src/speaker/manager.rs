@@ -268,6 +268,42 @@ impl SpeakerManager {
         Ok(())
     }
 
+    /// Queue `commands` for the zone's speaker once `after` resolves, in the background (for
+    /// example once a Cast session on the same device has let go of it). Fails at once when no
+    /// speaker is bound to the zone.
+    pub fn command_after(
+        &self,
+        player_id: usize,
+        commands: Vec<SpeakerCommand>,
+        after: impl std::future::Future<Output = ()> + Send + 'static,
+    ) -> Result<()> {
+        let zone = self
+            .zones
+            .get(&player_id)
+            .with_context(|| format!("no speaker bound to zone {player_id}"))?;
+        let sender = zone.commands.clone();
+        let shared = Arc::clone(&zone.shared);
+        tokio::spawn(async move {
+            after.await;
+            for command in commands {
+                let volume = match command {
+                    SpeakerCommand::SetVolume(level) => Some(level),
+                    _ => None,
+                };
+                if sender.send(command).await.is_err() {
+                    debug!(player_id, "speaker command dropped: zone unbound meanwhile");
+                    return;
+                }
+                if let Some(level) = volume {
+                    if let Ok(mut commanded) = shared.commanded_volume.lock() {
+                        *commanded = Some((level, Instant::now()));
+                    }
+                }
+            }
+        });
+        Ok(())
+    }
+
     /// Backend of a bound speaker whose kind matches, for calls not tied to a zone (browsing a
     /// music service), with its `speaker_id`. Speakers not known to be unreachable come first;
     /// among those, a `preferred` kind, whatever its power (keeps one kind in use while it

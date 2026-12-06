@@ -147,6 +147,14 @@ pub(crate) fn handle_cast_remote_update(
             session,
             force,
         } => {
+            if !force && cast_manager.is_starting(player_id) {
+                // Launching our receiver app ends whatever media played before: not ours.
+                debug!(
+                    player_id,
+                    session, "ignored cast session end while starting"
+                );
+                return;
+            }
             match session_end_action(cast_manager.radio_session(player_id), session) {
                 SessionEndAction::Stale => {
                     debug!(player_id, session, "ignored end of a replaced cast session");
@@ -162,8 +170,9 @@ pub(crate) fn handle_cast_remote_update(
                     }
                 }
                 SessionEndAction::NoSession => {
-                    // No radio session in the manager (a start that failed after connecting):
-                    // a definite loss still clears a zone left marked as Cast radio.
+                    // No radio session in the manager (it was stopped, or its start failed and
+                    // the zone was released): a definite loss still clears a zone left marked
+                    // as Cast radio.
                     if !force
                         || registry.clear_zone(Playerid(player_id), true) != ApplyOutcome::Changed
                     {
@@ -195,7 +204,7 @@ pub(crate) fn handle_cast_remote_update(
             ),
             Ok(false) => debug!(
                 player_id,
-                session, "ignored start of a replaced cast session"
+                session, "ignored start report for a session no longer current"
             ),
             Err(e) => {
                 // Not playing after all: give the zone back, or the speaker's own playback
@@ -474,6 +483,39 @@ mod radio_status_tests {
         assert_eq!(state.title, "NPO 3FM");
         assert_eq!(state.volume, 40.0);
         assert!(registry.is_cast_owned(Playerid(3)));
+    }
+
+    #[tokio::test]
+    async fn a_session_end_while_starting_is_ignored_unless_forced() {
+        let (cast_tx, _cast_rx) = mpsc::channel(8);
+        let mut manager = CastPlaybackManager::new(cast_tx);
+        manager.start_radio(Playerid(3), "not a station", 40);
+        let session = manager.radio_session(3).unwrap();
+        let (events, _rx) = broadcast::channel(8);
+        let mut registry = ZoneRegistry::new();
+        let runtime = LoxoneRuntimeState::default();
+        let mut end = |force, manager: &mut CastPlaybackManager| {
+            handle_cast_remote_update(
+                CastRemoteUpdate::SessionEnded {
+                    player_id: 3,
+                    session,
+                    force,
+                },
+                manager,
+                &mut registry,
+                &[],
+                &runtime,
+                "504f94ff1bb3",
+                "http://10.0.0.1:7091",
+                &events,
+            )
+        };
+        // Launching our receiver app ends the media that played before.
+        end(false, &mut manager);
+        assert!(manager.zone_is_radio(3));
+        // The device is gone: the start is over.
+        end(true, &mut manager);
+        assert!(!manager.zone_is_radio(3));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use super::sync::{
     cast_media_session_ended, cast_player_state_to_mode, cast_receiver_lost_media_app,
     cast_volume_to_loxone, CastRemoteUpdate,
 };
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 struct RadioZoneState {
     /// Station the zone plays (as requested until the start resolves it).
@@ -216,13 +216,18 @@ struct SessionStart {
 }
 
 /// Resolve the station, connect to the zone's Cast device, load the stream and set the
-/// startup volume. On failure after connecting, the listener is stopped and the device
-/// disconnected.
+/// startup volume. Gives up (`Ok(None)`) before connecting or loading once `ops` is closed:
+/// the zone was stopped or its session replaced meanwhile. On failure or give-up after
+/// connecting, the listener is stopped and the device disconnected.
 async fn start_cast_radio(
     start: &SessionStart,
+    ops: &mpsc::UnboundedReceiver<CastOp>,
     update_tx: &mpsc::Sender<CastRemoteUpdate>,
-) -> Result<(ResolvedRadioStream, CastClient, JoinHandle<()>)> {
+) -> Result<Option<(ResolvedRadioStream, CastClient, JoinHandle<()>)>> {
     let resolved = resolve_radio_audiopath(&start.audiopath).await?;
+    if ops.is_closed() {
+        return Ok(None);
+    }
     let (cast_device, client) = connect_zone_cast(start.player_id, start.discovery_timeout).await?;
     let listener = spawn_cast_listener(
         start.player_id,
@@ -231,6 +236,9 @@ async fn start_cast_radio(
         update_tx.clone(),
     );
     let loaded = async {
+        if ops.is_closed() {
+            return Ok(false);
+        }
         cast_load_stream(
             &client,
             &resolved.stream_url,
@@ -244,23 +252,27 @@ async fn start_cast_radio(
             cast = %cast_device.friendly_name,
             "radio playback started via cast"
         );
-        cast_set_volume(&client, start.volume).await
+        cast_set_volume(&client, start.volume).await?;
+        Ok(true)
     }
     .await;
-    if let Err(e) = loaded {
-        listener.abort();
-        if let Err(e) = client.disconnect().await {
-            warn!(player_id = start.player_id, error = %e, "cast disconnect after failed start failed");
+    match loaded {
+        Ok(true) => Ok(Some((resolved, client, listener))),
+        Ok(false) | Err(_) => {
+            listener.abort();
+            if let Err(e) = client.disconnect().await {
+                warn!(player_id = start.player_id, error = %e, "cast disconnect after failed start failed");
+            }
+            loaded.map(|_| None)
         }
-        return Err(e);
     }
-    Ok((resolved, client, listener))
 }
 
 /// A zone's Cast radio session, off the coordinator loop: start the station and report it,
 /// then run the zone's transport operations in order until it is stopped or dropped. A failed
 /// operation ends the session (`SessionEnded` with `force`), so the coordinator releases the
-/// zone.
+/// zone. The zone dropping its session (stop, replace, end) closes `ops`; a start still under
+/// way then gives up, and one that already loaded its stream stops it again.
 async fn run_cast_session(
     start: SessionStart,
     mut ops: mpsc::UnboundedReceiver<CastOp>,
@@ -271,9 +283,20 @@ async fn run_cast_session(
     if let Some(previous) = start.previous.clone() {
         previous.wait().await;
     }
-    let started = start_cast_radio(&start, &update_tx).await;
+    let started = if ops.is_closed() {
+        Ok(None)
+    } else {
+        start_cast_radio(&start, &ops, &update_tx).await
+    };
     let (resolved, client, listener) = match started {
-        Ok(started) => started,
+        Ok(Some(started)) => started,
+        Ok(None) => {
+            debug!(
+                player_id,
+                session, "cast radio start dropped: zone stopped meanwhile"
+            );
+            return;
+        }
         Err(e) => {
             let _ = update_tx
                 .send(CastRemoteUpdate::Started {
@@ -285,6 +308,14 @@ async fn run_cast_session(
             return;
         }
     };
+    if ops.is_closed() {
+        // Dropped while the stream loaded: nothing controls it any more, so stop it.
+        listener.abort();
+        if let Err(e) = cast_stop(&client).await {
+            warn!(player_id, error = %e, "cast stop failed");
+        }
+        return;
+    }
     let _ = update_tx
         .send(CastRemoteUpdate::Started {
             player_id,
@@ -352,6 +383,13 @@ impl CastPlaybackManager {
         self.zones
             .get(&player_id)
             .map(|zone| zone.audiopath.clone())
+    }
+
+    /// Whether the zone's Cast radio session is still starting (no stream playing yet).
+    pub fn is_starting(&self, player_id: usize) -> bool {
+        self.zones
+            .get(&player_id)
+            .is_some_and(|zone| zone.resolved.is_none())
     }
 
     /// Whether the zone has a Cast radio session, playing or still starting.
@@ -807,6 +845,35 @@ mod tests {
         manager.start_radio(Playerid(8), "not a station", 30);
         assert!(!manager.stopping.contains_key(&8), "taken by the new start");
         assert_eq!(next_started(&mut rx).await.0, 8);
+    }
+
+    #[tokio::test]
+    async fn a_start_stopped_before_it_connects_gives_up_without_reporting() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut manager = CastPlaybackManager::new(tx);
+        // Resolves locally; the zone is stopped before the session task gets to connect.
+        manager.start_radio(Playerid(10), "http://example.org/live.mp3", 30);
+        assert!(manager.is_starting(10));
+        let done = manager.stop_zone(Playerid(10)).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), done.wait())
+            .await
+            .expect("session task gives up");
+        assert!(
+            rx.try_recv().is_err(),
+            "no start reported, no device touched"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_replaced_start_gives_up_and_the_new_one_runs() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut manager = CastPlaybackManager::new(tx);
+        manager.start_radio(Playerid(11), "http://example.org/a.mp3", 30);
+        manager.start_radio(Playerid(11), "not a station", 30);
+        let current = manager.radio_session(11).unwrap();
+        let (_, session, result) = next_started(&mut rx).await;
+        assert_eq!(session, current, "only the replacing session reports");
+        assert!(result.is_err());
     }
 
     #[test]
