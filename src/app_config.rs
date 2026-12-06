@@ -73,16 +73,61 @@ impl AppConfig {
         })
     }
 
+    /// Secret for the relay URL signatures ([`crate::proxy_sign`]): the private key, so the
+    /// signatures outlive a restart.
+    pub fn relay_signing_secret(&self) -> anyhow::Result<Vec<u8>> {
+        let der = self
+            .key_pair
+            .0
+            .to_pkcs8_der()
+            .context("encode private key")?;
+        Ok(der.as_bytes().to_vec())
+    }
+
     /// `http://{public_host}:7091` for `coverurl` / asset URLs.
     pub fn cover_proxy_base(&self) -> String {
         cover_proxy_base_url(&self.public_host)
     }
 }
 
+/// Make a key file saved with wider permissions readable by its owner only.
+fn restrict_to_owner(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(path) else {
+            return;
+        };
+        if meta.permissions().mode() & 0o077 != 0 {
+            if let Err(e) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+                tracing::warn!(path = %path.display(), error = %e, "failed to restrict private key permissions");
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+/// Write `bytes` to `path` readable by the owner only (the RSA private key).
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(bytes)
+}
+
 pub fn load_keys() -> anyhow::Result<(RsaPrivateKey, RsaPublicKey)> {
     let path = private_key_path();
     let private_key = match RsaPrivateKey::read_pkcs8_pem_file(&path) {
-        Ok(key) => key,
+        Ok(key) => {
+            restrict_to_owner(&path);
+            key
+        }
         Err(_) => {
             let mut rng = rand::rng();
             let private_key =
@@ -97,7 +142,7 @@ pub fn load_keys() -> anyhow::Result<(RsaPrivateKey, RsaPublicKey)> {
                 return Ok((private_key.clone(), private_key.to_public_key()));
             }
             if let Ok(pem) = private_key.to_pkcs8_pem(LineEnding::LF) {
-                if std::fs::write(&path, pem.as_bytes()).is_ok() {
+                if write_private(&path, pem.as_bytes()).is_ok() {
                     info!(
                         path = %path.display(),
                         "generated and saved new audioserver RSA key pair"

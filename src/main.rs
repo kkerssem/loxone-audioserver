@@ -22,6 +22,7 @@ mod loxone_wire;
 mod miniserver;
 mod net_util;
 mod ogg_flac;
+mod proxy_sign;
 mod recents;
 mod remote;
 mod room_favs;
@@ -204,6 +205,7 @@ async fn run_serve_daemon(
     use tokio::sync::{broadcast, mpsc};
 
     let app_config = app_config::AppConfig::new(serial, name, hostname, public_host)?;
+    proxy_sign::init(&app_config.relay_signing_secret()?);
     info!(
         public_host = %app_config.public_host,
         cover_proxy_base = %app_config.cover_proxy_base(),

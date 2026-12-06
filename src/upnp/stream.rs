@@ -129,13 +129,14 @@ pub async fn fetch_target(
     )
 }
 
-/// `{base}/cors-proxy/stream[/profile]?url=…`: one parameter, as a KEF LSX drops what follows a
-/// `&` in a URL.
+/// `{base}/cors-proxy/stream[/profile]/{signature}?url=…`: one parameter, as a KEF LSX drops
+/// what follows a `&` in a URL, so the signature ([`crate::proxy_sign`]) is in the path.
 pub fn relay_url(base: &str, profile: RelayProfile, url: &str) -> String {
     format!(
-        "{base}{}{}?url={}",
+        "{base}{}{}/{}?url={}",
         crate::remote::STREAM_RELAY_PATH,
         profile.path_segment(),
+        crate::proxy_sign::sign(url),
         urlencoding::encode(url.trim())
     )
 }
@@ -481,12 +482,21 @@ mod tests {
     #[test]
     fn relay_urls_carry_one_parameter() {
         let base = "http://10.0.0.2:7091";
+        let url = "https://example.org/a?b=1&c=2";
         assert_eq!(
-            relay_url(base, RelayProfile::Plain, "https://example.org/a?b=1&c=2"),
-            "http://10.0.0.2:7091/cors-proxy/stream?url=https%3A%2F%2Fexample.org%2Fa%3Fb%3D1%26c%3D2"
+            relay_url(base, RelayProfile::Plain, url),
+            format!(
+                "http://10.0.0.2:7091/cors-proxy/stream/{}?url=https%3A%2F%2Fexample.org%2Fa%3Fb%3D1%26c%3D2",
+                crate::proxy_sign::sign(url)
+            )
         );
-        assert!(relay_url(base, RelayProfile::Beo, "http://x/")
-            .starts_with("http://10.0.0.2:7091/cors-proxy/stream/beo?url="));
+        assert_eq!(
+            relay_url(base, RelayProfile::Beo, "http://x/"),
+            format!(
+                "http://10.0.0.2:7091/cors-proxy/stream/beo/{}?url=http%3A%2F%2Fx%2F",
+                crate::proxy_sign::sign("http://x/")
+            )
+        );
     }
 
     #[tokio::test]
@@ -500,7 +510,7 @@ mod tests {
             RelayPolicy::Always(RelayProfile::Beo),
         )
         .await;
-        assert!(url.starts_with("http://10.0.0.2:7091/cors-proxy/stream/beo?url="));
+        assert!(url.starts_with("http://10.0.0.2:7091/cors-proxy/stream/beo/"));
         assert_eq!(ct, "audio/vnd.dlna.adts");
         // HTTPS is relayed when needed; no relay known: as it is.
         let (url, _) = fetch_target(
@@ -511,7 +521,10 @@ mod tests {
             RelayPolicy::WhenNeeded,
         )
         .await;
-        assert!(url.starts_with("http://r/cors-proxy/stream?url="));
+        assert_eq!(
+            url,
+            relay_url("http://r", RelayProfile::Plain, "https://127.0.0.1:9/x")
+        );
         let (url, _) = fetch_target(
             &http,
             "https://s/x",
@@ -543,7 +556,7 @@ mod tests {
         let (url, content_type) =
             fetch_target(&http, &flac, "audio/mpeg".into(), relay, when_needed).await;
         assert!(
-            url.starts_with("http://10.0.0.2:7091/cors-proxy/stream?url="),
+            url.starts_with("http://10.0.0.2:7091/cors-proxy/stream/"),
             "{url}"
         );
         assert!(

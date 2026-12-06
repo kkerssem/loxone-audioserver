@@ -21,6 +21,10 @@ const FIRST_PACKET_PREFIX: usize = 9;
 const BOS: u8 = 0x02;
 /// Bytes kept while looking for a page start in garbage, so a split pattern is found.
 const RESYNC_KEEP: usize = CAPTURE.len() - 1;
+/// Largest packet assembled, and largest total of held metadata. A FLAC frame is far smaller;
+/// a stream that keeps a packet open (255-byte lacing on every page) or sends metadata without
+/// frames would otherwise grow the relay's memory without end.
+const MAX_HELD_BYTES: usize = if cfg!(test) { 4096 } else { 4 << 20 };
 
 /// Whether `head` (the first bytes of a stream) is Ogg FLAC: an Ogg page whose first packet is
 /// the Ogg FLAC header.
@@ -50,6 +54,10 @@ pub struct OggFlacToFlac {
     skipping_headers: bool,
     /// A logical stream has started.
     started: bool,
+    /// The packet being assembled went past [`MAX_HELD_BYTES`]: dropped up to its end.
+    oversized: bool,
+    /// Bytes in `metadata`.
+    metadata_bytes: usize,
 }
 
 impl OggFlacToFlac {
@@ -108,12 +116,28 @@ impl OggFlacToFlac {
         let mut offset = 0;
         for &lacing in table {
             let len = lacing as usize;
-            self.packet.extend_from_slice(&body[offset..offset + len]);
+            if self.packet.len() + len > MAX_HELD_BYTES {
+                self.packet.clear();
+                self.oversized = true;
+            }
+            if !self.oversized {
+                self.packet.extend_from_slice(&body[offset..offset + len]);
+            }
             offset += len;
             if lacing < 255 {
                 let packet = std::mem::take(&mut self.packet);
-                self.packet_done(packet, out);
+                if !std::mem::take(&mut self.oversized) {
+                    self.packet_done(packet, out);
+                }
             }
+        }
+    }
+
+    /// Keep a metadata block until the first frame, while they stay under [`MAX_HELD_BYTES`].
+    fn hold_metadata(&mut self, block: Vec<u8>) {
+        if self.metadata_bytes + block.len() <= MAX_HELD_BYTES {
+            self.metadata_bytes += block.len();
+            self.metadata.push(block);
         }
     }
 
@@ -133,10 +157,10 @@ impl OggFlacToFlac {
                 .get(FIRST_PACKET_PREFIX - OGG_FLAC_MAGIC.len()..)
                 .and_then(|p| p.strip_prefix(b"fLaC".as_slice()))
             {
-                self.metadata.push(streaminfo.to_vec());
+                self.hold_metadata(streaminfo.to_vec());
             }
         } else {
-            self.metadata.push(packet);
+            self.hold_metadata(packet);
         }
     }
 
@@ -316,6 +340,29 @@ mod tests {
             OggFlacToFlac::new().push(&input),
             OggFlacToFlac::new().push(&song(true))
         );
+    }
+
+    #[test]
+    fn an_endless_packet_or_metadata_is_not_held() {
+        let mut converter = OggFlacToFlac::new();
+        converter.push(&page(BOS, &[&first_packet(0)], false));
+        // Pages of full segments: a packet that never ends.
+        let chunk = vec![0u8; 255 * 4];
+        for _ in 0..50 {
+            converter.push(&page(0, &[&chunk], true));
+            assert!(converter.packet.len() <= MAX_HELD_BYTES);
+        }
+        // Its end drops it; the next frame plays.
+        let out = converter.push(&page(1, &[b"", &frame(1)], false));
+        assert!(out.ends_with(&frame(1)), "{out:?}");
+
+        let mut converter = OggFlacToFlac::new();
+        converter.push(&page(BOS, &[&first_packet(0)], false));
+        let block = vec![4u8; 1000];
+        for _ in 0..50 {
+            converter.push(&page(0, &[&block], false));
+        }
+        assert!(converter.metadata_bytes <= MAX_HELD_BYTES);
     }
 
     #[test]

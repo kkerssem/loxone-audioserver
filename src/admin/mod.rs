@@ -17,7 +17,7 @@ use std::{
 
 use axum::{
     extract::{Path as UrlPath, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post, put},
@@ -33,6 +33,7 @@ use tracing::{error, info, warn};
 use crate::{
     app_config::AppConfig,
     config::{AudioserverConfigFile, Keep, ZoneBinding, ZoneConfig},
+    net_util::{header_host, is_ip_host},
     remote::IoCommand,
 };
 
@@ -61,6 +62,10 @@ pub(crate) struct Settings {
 static SETTINGS: OnceLock<Settings> = OnceLock::new();
 
 pub(crate) fn init(settings: Settings) {
+    // The page is also at /admin/ on 7091, so this holds whether or not it has its own port.
+    if settings.password.is_none() {
+        warn!(api = "admin", "admin page has no password; anyone on the LAN can reset the audioserver (set AUDIOSERVER_ADMIN_PASSWORD)");
+    }
     let _ = SETTINGS.set(settings);
 }
 
@@ -139,6 +144,10 @@ fn router_with<S>(
         .route("/api/unpair", post(unpair))
         .route("/api/factory-reset", post(factory_reset))
         .layer(middleware::from_fn_with_state(state.clone(), require_login))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            same_site_only,
+        ))
         .with_state(state)
 }
 
@@ -160,6 +169,77 @@ pub(crate) async fn start(port: u16, app_config: AppConfig, from_api: mpsc::Send
 }
 
 // ---------- login ----------
+
+/// Refuses requests a web page in a LAN browser could make: one reached by an internet name
+/// (a page that rebinds its own name to this address arrives with that name in `Host`), and a
+/// change sent from another site (`Origin` not this host). Without it a page could factory
+/// reset or unpair the audioserver while the admin page has no password.
+async fn same_site_only(State(state): State<AdminState>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if !allowed_host(host, &state.app_config) {
+        warn!(api = "admin", %host, "admin page refused a request for another host name");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    if !reads && origin.is_some_and(|o| !same_origin(o, host)) {
+        warn!(api = "admin", origin = %origin.unwrap_or_default(), "admin page refused a change from another site");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+/// Whether `origin` (`scheme://host[:port]`) is the page at `host` (`host[:port]`): scheme,
+/// name and port all count, so another port on this address (7091) is another site.
+fn same_origin(origin: &str, host: &str) -> bool {
+    let Some((scheme, authority)) = origin.trim().split_once("://") else {
+        return false;
+    };
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" => ":80",
+        "https" => ":443",
+        _ => return false,
+    };
+    let normalize = |value: &str| {
+        let value = value.trim().trim_end_matches('/').to_ascii_lowercase();
+        value
+            .strip_suffix(default_port)
+            .map(str::to_string)
+            .unwrap_or(value)
+    };
+    normalize(authority) == normalize(host)
+}
+
+/// Whether the page may be reached by this `Host`: an address, a name without dots, a
+/// local-only domain, or the configured host name or public host. An internet name is not
+/// one: only a rebinding page arrives with it.
+fn allowed_host(host: &str, app_config: &AppConfig) -> bool {
+    // A fully qualified name may end in a dot (`audioserver.local.`).
+    let name = header_host(host);
+    let name = name.strip_suffix('.').unwrap_or(&name);
+    if name.is_empty() {
+        return false;
+    }
+    if is_ip_host(host) || !name.contains('.') {
+        return true;
+    }
+    const LOCAL_SUFFIXES: [&str; 7] = [
+        ".local",
+        ".lan",
+        ".home",
+        ".internal",
+        ".home.arpa",
+        ".localdomain",
+        ".fritz.box",
+    ];
+    LOCAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || name == header_host(&app_config.public_host)
+        || name == app_config.hostname.to_ascii_lowercase()
+}
 
 async fn require_login(State(state): State<AdminState>, request: Request, next: Next) -> Response {
     let Some(password) = state.settings.password else {

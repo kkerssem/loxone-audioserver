@@ -65,7 +65,11 @@ pub fn load(playerid: usize) -> RecentStoreFile {
     let Ok(data) = fs::read_to_string(path) else {
         return RecentStoreFile::default();
     };
-    serde_json::from_str(&data).unwrap_or_default()
+    let mut file: RecentStoreFile = serde_json::from_str(&data).unwrap_or_default();
+    for item in &mut file.items {
+        item.coverurl = crate::zone_enrich::stored_cover(&item.coverurl);
+    }
+    file
 }
 
 /// Load with optional pagination offset (`audio/.../recent/{start}`).

@@ -54,7 +54,7 @@ Other apps use the renderer too: Roon had left its own `NextURI` (a FLAC URL) on
 
 - **Status:** registers `30` and `25` in one burst give power, input, volume and mute. On Wi-Fi, `GetTransportInfo` and `GetPositionInfo` give the transport state and title.
 - **Radio:** a TuneIn or custom station, or a URL, plays on the speaker itself, as on the other speakers ([radio-cast.md](../radio-cast.md#where-a-station-plays)):
-  1. The station is resolved to a fresh stream URL. It goes through our own relay, `http://<audioserver>:7091/cors-proxy/stream?url=<encoded>`, when it is HTTPS (most TuneIn streams; the LSX cannot fetch HTTPS) or Ogg FLAC (read from the stream's first bytes). The relay:
+  1. The station is resolved to a fresh stream URL. It goes through our own relay, `http://<audioserver>:7091/cors-proxy/stream/<signature>?url=<encoded>`, when it is HTTPS (most TuneIn streams; the LSX cannot fetch HTTPS) or Ogg FLAC (read from the stream's first bytes). The relay:
      - answers the Icecast way (HTTP/1.0, no chunking, the body ends when the connection closes), because the LSX refuses a chunked FLAC stream;
      - repackages Ogg FLAC as plain FLAC ([`ogg_flac.rs`](../../src/ogg_flac.rs)): the FLAC frames pass unchanged, so it stays lossless. A chained Ogg stream (a new logical stream per song) keeps only the first song's headers.
 
