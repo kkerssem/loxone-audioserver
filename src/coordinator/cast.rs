@@ -371,7 +371,7 @@ mod radio_status_tests {
     fn recv_state_helper(rx: &mut broadcast::Receiver<IoEvent>) -> Option<PlayerState> {
         loop {
             match rx.try_recv() {
-                Ok(IoEvent::State(s)) => return Some(s),
+                Ok(IoEvent::State(s)) => return Some(s.state),
                 Ok(_) => continue,
                 Err(broadcast::error::TryRecvError::Empty) => return None,
                 Err(broadcast::error::TryRecvError::Lagged(_)) => continue,

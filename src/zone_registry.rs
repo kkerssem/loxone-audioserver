@@ -409,7 +409,7 @@ mod tests {
     fn recv_state(rx: &mut broadcast::Receiver<IoEvent>) -> Option<PlayerState> {
         loop {
             match rx.try_recv() {
-                Ok(IoEvent::State(s)) => return Some(s),
+                Ok(IoEvent::State(s)) => return Some(s.state),
                 Ok(_) => continue,
                 Err(broadcast::error::TryRecvError::Empty) => return None,
                 Err(broadcast::error::TryRecvError::Lagged(_)) => continue,
@@ -420,7 +420,7 @@ mod tests {
 
     fn fanout(reg: &mut ZoneRegistry, state: PlayerState, events: &broadcast::Sender<IoEvent>) {
         if let Some(s) = reg.commit_state(state, PlaybackSource::External) {
-            let _ = events.send(IoEvent::State(s));
+            let _ = events.send(IoEvent::State(s.into()));
         }
     }
 
@@ -552,7 +552,7 @@ mod tests {
         let mut reg = ZoneRegistry::new();
         let playing = playing_state(1, "Song", "qobuz:1");
         if let Some(s) = reg.commit_state(playing, PlaybackSource::External) {
-            let _ = tx.send(IoEvent::State(s));
+            let _ = tx.send(IoEvent::State(s.into()));
         }
         let _ = recv_state(&mut rx);
         let mut paused = playing_state(1, "Song", "qobuz:1");
@@ -560,7 +560,7 @@ mod tests {
         let published = reg
             .commit_state(paused, PlaybackSource::External)
             .expect("pause fan-out");
-        let _ = tx.send(IoEvent::State(published.clone()));
+        let _ = tx.send(IoEvent::State(published.clone().into()));
         assert_eq!(published.mode, Mode::Pause);
         assert!(reg.revision(Playerid(1)) >= 2);
         assert_eq!(recv_state(&mut rx).map(|s| s.mode), Some(Mode::Pause));
@@ -671,7 +671,7 @@ mod tests {
             });
         assert_eq!(outcome, ApplyOutcome::Changed);
         let published = published.expect("volume fan-out");
-        let _ = tx.send(IoEvent::State(published.clone()));
+        let _ = tx.send(IoEvent::State(published.clone().into()));
         let got = recv_state(&mut rx).expect("volume event");
         assert!((got.volume - 80.0).abs() < f32::EPSILON);
     }

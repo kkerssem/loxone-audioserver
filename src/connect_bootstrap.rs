@@ -98,58 +98,60 @@ pub async fn fetch_connect_player_states(
     const STATUS_TIMEOUT: Duration = Duration::from_secs(3);
     let cover_base = app_config.cover_proxy_base();
     let zone_names = initial_zone_names(app_config).await;
-    let mut states = Vec::new();
+    let player_ids = configured_player_ids(app_config).await;
+    let idle = |player_id: usize| {
+        idle_connect_state(
+            surface,
+            Playerid(player_id),
+            zone_names.get(&player_id).map(String::as_str),
+            &app_config.serial,
+            None,
+        )
+    };
 
-    for player_id in configured_player_ids(app_config).await {
-        let playerid = Playerid(player_id);
-        let zone_name = zone_names.get(&player_id).map(String::as_str);
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        if from_api
-            .send(IoCommand::Status(playerid, tx))
-            .await
-            .is_err()
-        {
-            warn!(player_id, "coordinator unavailable for connect status");
-            states.push(idle_connect_state(
-                surface,
-                playerid,
-                zone_name,
-                &app_config.serial,
-                None,
-            ));
-            continue;
-        }
-        match tokio::time::timeout(STATUS_TIMEOUT, rx).await {
-            Ok(Ok(mut state)) => {
-                apply_cover_proxy(&mut state, Some(cover_base.as_str()));
-                info!(
-                    port = surface.port(),
-                    player_id,
-                    mode = ?state.mode,
-                    title = %state.title,
-                    initial_state = "live",
-                    "connect audio_event state"
-                );
-                states.push(state);
-            }
-            Ok(Err(_)) | Err(_) => {
-                debug!(
-                    port = surface.port(),
-                    player_id,
-                    initial_state = "idle",
-                    "connect status timed out or dropped; using idle shell"
-                );
-                states.push(idle_connect_state(
-                    surface,
-                    playerid,
-                    zone_name,
-                    &app_config.serial,
-                    None,
-                ));
-            }
-        }
+    // One round trip for every zone, so a resync from several clients at once is not one
+    // coordinator request per zone each.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let request = IoCommand::Statuses(player_ids.iter().copied().map(Playerid).collect(), tx);
+    if from_api.send(request).await.is_err() {
+        warn!(
+            port = surface.port(),
+            "coordinator unavailable for connect status"
+        );
+        return player_ids.into_iter().map(idle).collect();
     }
-    states
+    // The coordinator gives each zone its own budget; this only covers a coordinator that is
+    // busy or gone.
+    let budget = STATUS_TIMEOUT + crate::coordinator::ZONE_STATUS_TIMEOUT * player_ids.len() as u32;
+    let live = match tokio::time::timeout(budget, rx).await {
+        Ok(Ok(states)) => states,
+        Ok(Err(_)) | Err(_) => {
+            debug!(
+                port = surface.port(),
+                initial_state = "idle",
+                "connect status timed out or dropped; using idle shells"
+            );
+            Vec::new()
+        }
+    };
+    player_ids
+        .into_iter()
+        .map(|player_id| {
+            let Some(mut state) = live.iter().find(|s| s.playerid.0 == player_id).cloned() else {
+                return idle(player_id);
+            };
+            apply_cover_proxy(&mut state, Some(cover_base.as_str()));
+            info!(
+                port = surface.port(),
+                player_id,
+                mode = ?state.mode,
+                title = %state.title,
+                initial_state = "live",
+                "connect audio_event state"
+            );
+            state
+        })
+        .collect()
 }
 
 /// Encode connect `audio_event` payloads for lag recovery (authoritative registry via Status).
@@ -306,8 +308,12 @@ mod tests {
                         states = fetch.as_mut() => break states,
                         cmd = rx.recv() => {
                             match cmd {
-                                Some(IoCommand::Status(Playerid(id), reply_tx)) => {
-                                    let _ = reply_tx.send(playing_state(id, "Live Title"));
+                                Some(IoCommand::Statuses(ids, reply_tx)) => {
+                                    let states = ids
+                                        .into_iter()
+                                        .map(|Playerid(id)| playing_state(id, "Live Title"))
+                                        .collect();
+                                    let _ = reply_tx.send(states);
                                 }
                                 Some(other) => panic!("unexpected coordinator command: {other:?}"),
                                 None => panic!("coordinator channel closed"),

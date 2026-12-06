@@ -248,8 +248,20 @@ pub struct ZoneConfigBody {
 pub type ZoneConfig = ZoneConfigBody;
 
 impl ZoneConfigBody {
+    /// A copy of the section. Prefer [`Self::with`] or [`Self::with_player`] to read a field.
     pub fn get() -> Self {
-        crate::config::AudioserverConfigFile::get().audioserver
+        Self::with(Clone::clone)
+    }
+
+    /// Read the section without copying it. `f` runs under the config lock: it must not
+    /// update the config.
+    pub fn with<R>(f: impl FnOnce(&Self) -> R) -> R {
+        crate::config::AudioserverConfigFile::with(|file| f(&file.audioserver))
+    }
+
+    /// Read one zone's row without copying the config; `None` when the zone has no row.
+    pub fn with_player<R>(player_id: usize, f: impl FnOnce(&PlayerMapping) -> R) -> Option<R> {
+        Self::with(|cfg| cfg.players.iter().find(|p| p.player_id == player_id).map(f))
     }
 
     pub fn load() -> Result<Self> {
@@ -261,6 +273,15 @@ impl ZoneConfigBody {
         F: FnOnce(&mut Self) -> Result<R>,
     {
         crate::config::AudioserverConfigFile::update(|file| f(&mut file.audioserver))
+    }
+
+    /// [`Self::update`] for frequent changes; see
+    /// [`AudioserverConfigFile::update_deferred`](crate::config::AudioserverConfigFile::update_deferred).
+    pub fn update_deferred<F, R>(f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Self) -> Result<R>,
+    {
+        crate::config::AudioserverConfigFile::update_deferred(|file| f(&mut file.audioserver))
     }
 
     /// Set the zone's speaker and Cast device exactly as given (`binding` normalized), clearing
@@ -297,12 +318,12 @@ impl ZoneConfigBody {
 
     /// Whether TuneIn is offered in the radio menu and search (not switched off).
     pub fn tunein_enabled() -> bool {
-        !Self::get().tunein_disabled
+        !Self::with(|cfg| cfg.tunein_disabled)
     }
 
     /// Whether the Qobuz service is offered (not switched off).
     pub fn qobuz_enabled() -> bool {
-        !Self::get().qobuz_disabled
+        !Self::with(|cfg| cfg.qobuz_disabled)
     }
 
     pub fn ensure_player_stub(&mut self, player_id: usize) -> &mut PlayerMapping {

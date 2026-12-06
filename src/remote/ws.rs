@@ -541,6 +541,18 @@ async fn push_initial_audio_events(
     }
 }
 
+/// Commands a 7091 connection may have waiting while one runs.
+const COMMAND_QUEUE: usize = 64;
+
+/// Aborts the task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
     let session_token = Alphanumeric.sample_string(&mut rand::rng(), 64);
     let msg = Message::from(format!(
@@ -584,10 +596,31 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
     let mut receiver = app_state.from_roon.subscribe();
     let mut inbound_log_count: u32 = 0;
 
+    // Commands run in order on their own task and answer through `async_outbound`, so a slow
+    // one (a browse, a Cast call) does not stop this loop from forwarding events meanwhile.
+    let (inbound, mut inbound_rx) = mpsc::channel::<axum::extract::ws::Utf8Bytes>(COMMAND_QUEUE);
+    let worker_token = session_token.clone();
+    // Stopped when this connection ends, so commands still queued are not run for nobody.
+    let _worker = AbortOnDrop(tokio::spawn(async move {
+        while let Some(text) = inbound_rx.recv().await {
+            match api.process_message(text).await {
+                Ok(message) => {
+                    if api.async_outbound.send(message).is_err() {
+                        return;
+                    }
+                }
+                Err(error) => {
+                    error!(port = 7091, api = "remote", error = %error, session_token = worker_token, "remote command handler failed");
+                }
+            }
+        }
+    }));
+
     loop {
         tokio::select! {
             Some(message) = async_outbound_rx.recv() => {
                 if socket.send(message).await.is_err() {
+                    info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
                     return;
                 }
             },
@@ -602,16 +635,14 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                     &session_token,
                                     utf8_bytes.trim(),
                                 );
-                                match api.process_message(utf8_bytes).await {
-                                    Ok(message) => {
-                                        if socket.send(message).await.is_err() {
-                                            info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
-                                            return;
-                                        }
+                                // Never waits: a full queue drops the command rather than stop
+                                // this loop from forwarding events and answering pings.
+                                match inbound.try_send(utf8_bytes) {
+                                    Ok(()) => {}
+                                    Err(mpsc::error::TrySendError::Full(text)) => {
+                                        warn!(port = 7091, api = "remote", session_token, bytes = text.len(), "remote command queue full; command dropped");
                                     }
-                                    Err(error) => {
-                                        error!(port = 7091, api = "remote", error = %error, session_token, "remote command handler failed");
-                                    },
+                                    Err(mpsc::error::TrySendError::Closed(_)) => return,
                                 }
                             },
                             Message::Close(close_frame) => {
@@ -651,11 +682,8 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
             result = receiver.recv() => {
                 match result {
                     Ok(io_event) => match io_event {
-                        IoEvent::State(state) => {
-                            let broadcast = serde_json::to_string(&json!({
-                                "audio_event": [state.clone()],
-                            })).unwrap();
-                            if socket.send(Message::from(broadcast)).await.is_err() {
+                        IoEvent::State(event) => {
+                            if socket.send(Message::Text(event.wire())).await.is_err() {
                                 info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
                                 return;
                             }

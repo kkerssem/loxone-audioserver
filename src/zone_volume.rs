@@ -18,12 +18,7 @@ pub fn init() {
 }
 
 pub fn get(playerid: Playerid) -> Option<ZoneVolume> {
-    let config = ZoneConfig::get();
-    config
-        .players
-        .iter()
-        .find(|p| p.player_id == playerid.0)
-        .and_then(player_volume)
+    ZoneConfig::with_player(playerid.0, player_volume).flatten()
 }
 
 pub fn display_volume(playerid: Playerid) -> f32 {
@@ -39,18 +34,17 @@ pub fn display_volume(playerid: Playerid) -> f32 {
 
 /// Volume to apply when starting playback from stop (Loxone Variable Default Volume aware).
 pub fn startup_volume(playerid: Playerid) -> u8 {
-    let config = ZoneConfig::get();
-    let Some(player) = config.players.iter().find(|p| p.player_id == playerid.0) else {
-        return DEFAULT_FALLBACK_LEVEL;
-    };
-    if player.variable_default_volume {
-        player.volume_level.unwrap_or(DEFAULT_FALLBACK_LEVEL)
-    } else {
-        let raw = player
-            .loxone_default_percent
-            .unwrap_or(DEFAULT_FALLBACK_LEVEL);
-        clamp_volume_to_preset(raw, player)
-    }
+    ZoneConfig::with_player(playerid.0, |player| {
+        if player.variable_default_volume {
+            player.volume_level.unwrap_or(DEFAULT_FALLBACK_LEVEL)
+        } else {
+            let raw = player
+                .loxone_default_percent
+                .unwrap_or(DEFAULT_FALLBACK_LEVEL);
+            clamp_volume_to_preset(raw, player)
+        }
+    })
+    .unwrap_or(DEFAULT_FALLBACK_LEVEL)
 }
 
 pub fn clamp_volume_to_preset(raw: u8, player: &PlayerMapping) -> u8 {
@@ -65,7 +59,7 @@ pub fn clamp_volume_to_preset(raw: u8, player: &PlayerMapping) -> u8 {
 
 pub fn set_level(playerid: Playerid, level: u8) -> anyhow::Result<()> {
     let level = level.min(100);
-    ZoneConfig::update(|config| {
+    ZoneConfig::update_deferred(|config| {
         let player = config.ensure_player_stub(playerid.0);
         player.volume_level = Some(level);
         player.volume_muted = false;
@@ -75,7 +69,7 @@ pub fn set_level(playerid: Playerid, level: u8) -> anyhow::Result<()> {
 
 pub fn set(playerid: Playerid, level: u8, muted: bool) -> anyhow::Result<()> {
     let level = level.min(100);
-    ZoneConfig::update(|config| {
+    ZoneConfig::update_deferred(|config| {
         let player = config.ensure_player_stub(playerid.0);
         player.volume_level = Some(level);
         player.volume_muted = muted;

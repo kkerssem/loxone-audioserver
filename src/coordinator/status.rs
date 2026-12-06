@@ -45,28 +45,55 @@ pub(crate) async fn all_player_states(
     }
     let mut states = Vec::new();
     for id in player_ids {
-        let playerid = Playerid(id);
-        let mut state = registry.snapshot(playerid);
-        if state.title.is_empty()
-            && matches!(state.mode, Mode::Stop)
-            && !registry.is_cast_owned(playerid)
-        {
-            state = refresh_zone_from_backends(
-                playerid,
+        states.push(
+            zone_status(
+                Playerid(id),
+                registry,
                 zones,
                 runtime,
                 audioserver_serial,
                 cover_proxy_base,
                 cast_manager,
             )
-            .await;
-            seed_registry_from_status(registry, &state);
-        } else {
-            apply_cover_proxy(&mut state, Some(cover_proxy_base));
-        }
-        states.push(state);
+            .await,
+        );
     }
     states
+}
+
+/// Budget for one zone's state in `IoCommand::Statuses`.
+pub(crate) const ZONE_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// One zone's state for `Status`: the registry snapshot, or, while its slot is empty, what the
+/// backends report (which seeds the registry).
+pub(crate) async fn zone_status(
+    playerid: Playerid,
+    registry: &mut ZoneRegistry,
+    zones: &[ZoneDescriptor],
+    runtime: &LoxoneRuntimeState,
+    audioserver_serial: &str,
+    cover_proxy_base: &str,
+    cast_manager: &CastPlaybackManager,
+) -> PlayerState {
+    let mut state = registry.snapshot(playerid);
+    if state.title.is_empty()
+        && matches!(state.mode, Mode::Stop)
+        && !registry.is_cast_owned(playerid)
+    {
+        state = refresh_zone_from_backends(
+            playerid,
+            zones,
+            runtime,
+            audioserver_serial,
+            cover_proxy_base,
+            cast_manager,
+        )
+        .await;
+        seed_registry_from_status(registry, &state);
+    } else {
+        apply_cover_proxy(&mut state, Some(cover_proxy_base));
+    }
+    state
 }
 
 /// Cold-start seed: poll the Cast manager when the registry slot is empty.
@@ -97,9 +124,8 @@ pub(crate) async fn refresh_zone_from_backends(
     idle.equalizer_settings = bands_to_settings_string(&get_bands(playerid));
     idle.volume = zone_volume::display_volume(playerid);
 
-    let config = ZoneConfig::load().unwrap_or_default();
-    let mapping = config.players.iter().find(|p| p.player_id == playerid.0);
-    if mapping.is_none_or(|p| !p.is_playback_configured()) {
+    let configured = ZoneConfig::with_player(playerid.0, |p| p.is_playback_configured());
+    if configured != Some(true) {
         debug!(
             player_id = playerid.0,
             "zone offline — no playback backend mapped"

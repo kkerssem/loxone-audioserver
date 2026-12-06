@@ -581,6 +581,8 @@ async fn forget_miniserver(state: &AdminState, factory: bool) -> anyhow::Result<
 
 /// The file side of unpair / factory reset (separate for tests).
 fn reset_files(config: &Path, key: &Path, stamp: u64, factory: bool) -> anyhow::Result<()> {
+    // The backup must hold the latest changes, not the last flush.
+    AudioserverConfigFile::flush();
     if factory && config.exists() {
         std::fs::copy(config, backup_path(config, stamp))?;
     }

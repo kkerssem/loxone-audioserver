@@ -47,6 +47,8 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(12);
 const WAKE_TIMEOUT: Duration = Duration::from_secs(20);
 /// Pause before reconnecting the notification feed after it ended or failed.
 const FEED_RETRY: Duration = Duration::from_secs(3);
+/// Longest wait between feed connects while the speaker does not answer.
+const FEED_RETRY_MAX: Duration = Duration::from_secs(60);
 /// The feed counts as down (speaker unreachable) when it has not connected for this long.
 const FEED_GRACE: Duration = Duration::from_secs(15);
 /// A feed that sends nothing for this long is treated as dead and reconnected. While playing it
@@ -512,18 +514,30 @@ impl Drop for Beo {
     }
 }
 
+/// The wait before the next feed connect: [`FEED_RETRY`] after a feed that ran, doubling with
+/// each failed connect up to [`FEED_RETRY_MAX`].
+fn feed_retry(failed: u32) -> Duration {
+    let doublings = failed.saturating_sub(1).min(8);
+    FEED_RETRY
+        .saturating_mul(1 << doublings)
+        .min(FEED_RETRY_MAX)
+}
+
 /// Keep `shared` up to date from the notification feed, reconnecting until the backend is gone.
 async fn run_feed(base: String, shared: std::sync::Weak<Mutex<Shared>>) {
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .build()
         .unwrap_or_default();
+    // Connects in a row that failed: each one doubles the wait before the next.
+    let mut failed: u32 = 0;
     loop {
         let Some(live) = shared.upgrade() else { return };
         drop(live);
         let response = client.get(format!("{base}{PATH_NOTIFY}")).send().await;
         match response {
             Ok(mut response) if response.status().is_success() => {
+                failed = 0;
                 // The feed reports going to standby but not being in it: a speaker asleep when
                 // the feed (re)connects would otherwise show as on.
                 let standby = read_standby(&client, &base).await;
@@ -557,14 +571,18 @@ async fn run_feed(base: String, shared: std::sync::Weak<Mutex<Shared>>) {
                 }
             }
             Ok(response) => {
+                failed = failed.saturating_add(1);
                 debug!(base, status = %response.status(), "beo notification feed refused")
             }
-            Err(e) => debug!(base, error = %e, "beo notification feed failed"),
+            Err(e) => {
+                failed = failed.saturating_add(1);
+                debug!(base, error = %e, "beo notification feed failed")
+            }
         }
         if let Some(live) = shared.upgrade() {
             live.lock().expect("state lock").connected = false;
         }
-        tokio::time::sleep(FEED_RETRY).await;
+        tokio::time::sleep(feed_retry(failed)).await;
     }
 }
 
@@ -744,6 +762,16 @@ impl SpeakerBackend for Beo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feed_reconnects_back_off_while_the_speaker_is_away() {
+        assert_eq!(feed_retry(0), FEED_RETRY);
+        assert_eq!(feed_retry(1), FEED_RETRY);
+        assert_eq!(feed_retry(2), FEED_RETRY * 2);
+        assert_eq!(feed_retry(5), FEED_RETRY * 16);
+        assert_eq!(feed_retry(6), FEED_RETRY_MAX);
+        assert_eq!(feed_retry(u32::MAX), FEED_RETRY_MAX);
+    }
 
     fn fixture(name: &str) -> Vec<Value> {
         let text = match name {

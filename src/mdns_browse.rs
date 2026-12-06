@@ -1,10 +1,16 @@
-//! Generic mDNS browse loop used by Google Cast discovery.
+//! Generic mDNS browse loop used by Cast and speaker discovery.
+//!
+//! Each browse runs its own daemon, so it reports only devices that answer now: a shared
+//! daemon would answer from its cache, with addresses of devices that moved or left.
 
 use anyhow::{Context, Result};
 use mdns_sd::ResolvedService;
 use std::collections::HashMap;
 use std::time::Duration;
-use tracing::warn;
+use tracing::{debug, warn};
+
+/// How long to wait for a browse daemon to confirm it stopped.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
 
 pub async fn browse_mdns_resolved(
     service_type: &str,
@@ -46,8 +52,17 @@ pub async fn browse_mdns_resolved(
 
     let list: Vec<ResolvedService> = pending.into_values().collect();
     drop(receiver);
-    if let Ok(status_rx) = mdns.shutdown() {
-        let _ = status_rx.recv_timeout(Duration::from_millis(500));
+    // Waited for without blocking a runtime thread.
+    match mdns.shutdown() {
+        Ok(status) => {
+            if tokio::time::timeout(SHUTDOWN_WAIT, status.recv_async())
+                .await
+                .is_err()
+            {
+                debug!(service_type = %service_type, "mdns daemon shutdown not confirmed");
+            }
+        }
+        Err(e) => debug!(service_type = %service_type, error = %e, "mdns daemon shutdown failed"),
     }
     Ok(list)
 }

@@ -275,10 +275,7 @@ pub(crate) async fn speaker_radio_failed(
 }
 
 fn zone_has_cast(playerid: Playerid) -> bool {
-    ZoneConfig::get()
-        .players
-        .iter()
-        .any(|p| p.player_id == playerid.0 && p.is_cast_configured())
+    ZoneConfig::with_player(playerid.0, |p| p.is_cast_configured()).unwrap_or(false)
 }
 
 /// Zone a transport command targets (`None` for non-transport commands).
