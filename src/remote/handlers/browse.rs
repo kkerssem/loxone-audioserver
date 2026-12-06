@@ -17,7 +17,7 @@ use crate::{
 
 use super::super::{
     build_getqueue_response, Api, BrowseResult, GlobalSearchResultBody, IoCommand, IoEvent,
-    PlayOpts,
+    PlayOpts, GETQUEUE_LEGACY_MAX,
 };
 use tracing::{debug, warn};
 
@@ -128,7 +128,11 @@ impl Api {
             .get("start")
             .context("Missing parameter start")?
             .parse()?;
-        build_getqueue_response(command, playerid, start)
+        let max_items = params
+            .get("max_items")
+            .context("Missing parameter max_items")?
+            .parse()?;
+        build_getqueue_response(command, playerid, start, max_items)
     }
 
     pub(in crate::remote) async fn get_queue_legacy(
@@ -141,7 +145,7 @@ impl Api {
             .context("Missing parameter playerid")?
             .parse::<usize>()
             .map(Playerid)?;
-        build_getqueue_response(command, playerid, 0)
+        build_getqueue_response(command, playerid, 0, GETQUEUE_LEGACY_MAX)
     }
 
     pub(in crate::remote) async fn get_service_folder(

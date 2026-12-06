@@ -823,7 +823,7 @@ The structure-control / music-app zone header (`AudioZoneControl`) always wires 
 
 #### Not related: `audio_queue_event.restrictions`
 
-Queue push events include `restrictions` (reference servers use `1`; this audioserver sends none today). That field affects queue-panel behaviour, not transport skip buttons. See [web-ui-protocol.md § getqueue_result](web-ui-protocol.md#appendix-getqueue_result).
+Queue push events include `restrictions` (reference servers use `1`, and so does this audioserver: its queue cannot be edited). That field affects queue-panel behaviour, not transport skip buttons. See [web-ui-protocol.md § getqueue_result](web-ui-protocol.md#appendix-getqueue_result).
 
 #### This audioserver (intentional)
 

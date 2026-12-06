@@ -12,7 +12,7 @@ Examples:
 |------|----------|
 | `secure_init_7095.json` | Miniserver `secure/init` JWT payload |
 | `loudness_get_off.json` | Loudness preference response, compared with `zone_transport`'s builder |
-| `speakers/*.json` | KEF LS60 / Naim Mu-so Qb 2 `player:player/data` captures (Cast radio, built-in radio, Qobuz Connect) and Naim `/power`; stream URLs and tokens stripped — consumed by `speaker::stream800::tests` |
+| `speakers/*.json` | KEF LS60 / Naim Mu-so Qb 2 `player:player/data` captures (Cast radio, built-in radio, Qobuz Connect, a track playing inside a Qobuz playlist — airable host replaced by `1000000000`) and Naim `/power`; stream URLs and tokens stripped — consumed by `speaker::stream800::tests` |
 | `speakers/beoplay_m3_notify_*.jsonl` | Beoplay M3 `/BeoNotify/Notifications` feed captures (own radio playing then paused, Cast stream, standby); serial in the B&O jid zeroed — consumed by `speaker::beo::tests` |
 | `audioserver-config-v1.json` | Persisted config; still carries legacy Qobuz keys to prove they load and are dropped |
 

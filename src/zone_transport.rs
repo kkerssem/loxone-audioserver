@@ -257,10 +257,22 @@ pub async fn dispatch(command: &str, sender: &mpsc::Sender<IoCommand>) -> anyhow
                 .get("unique_id")
                 .context("Missing parameter unique_id")?
                 .to_string();
-            debug!(
-                player_id = playerid.0,
-                "queue play ignored: no audioserver queue"
-            );
+            // A tapped queue row: the zone's list plays again from that row.
+            match crate::zone_queue::play_target(playerid.0, &unique_id) {
+                Some((id, start)) => {
+                    sender
+                        .send(IoCommand::PlayServiceItem {
+                            player_id: playerid,
+                            id,
+                            start: Some(start),
+                        })
+                        .await?;
+                }
+                None => debug!(
+                    player_id = playerid.0,
+                    "queue play ignored: row not in the queue"
+                ),
+            }
             build_wire_result_response("queue", json!({ "play": unique_id }), Some(command), &[])
         }
         ZoneTransportCommand::QueueRemove => {

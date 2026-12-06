@@ -243,6 +243,18 @@ pub(super) fn source_for(physical: Option<&str>, player_data: &Value) -> String 
     }
 }
 
+/// The Qobuz album or playlist a track plays from: `mediaRoles.path` names it while the
+/// speaker plays a list the audioserver started (LS60 and Mu-so, 2026-12-06).
+fn list_path(player_data: &Value) -> String {
+    let media = json_str(player_data, "/mediaRoles/path");
+    let track = json_str(player_data, "/trackRoles/path");
+    if media != track && crate::qobuz::is_list(media) {
+        media.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// Build a [`SpeakerStatus`] from the raw `getData` values (pure, fixture-tested).
 pub fn parse_status(
     power: SpeakerPower,
@@ -290,6 +302,7 @@ pub fn parse_status(
         play_session: play_session(player_data),
         station: station(player_data),
         track_path: json_str(player_data, "/trackRoles/path").to_string(),
+        list_path: list_path(player_data),
         play_mode: None,
     }
 }

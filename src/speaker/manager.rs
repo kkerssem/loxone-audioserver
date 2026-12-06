@@ -33,6 +33,36 @@ pub enum SpeakerEvent {
     /// The speaker could not play this Loxone radio audiopath (an HLS stream, a renderer that
     /// did not start it): the coordinator may play it through Cast instead.
     RadioFailed { player_id: usize, audiopath: String },
+    /// The rows of the Qobuz album or playlist a zone's speaker now plays from
+    /// ([`SpeakerStatus::list_path`]); no rows when it plays from none, or the list could not
+    /// be read.
+    Queue {
+        player_id: usize,
+        list_path: String,
+        rows: Vec<serde_json::Value>,
+    },
+}
+
+/// Rows asked per `getRows` request while reading a zone's list.
+const LIST_PAGE: usize = 100;
+/// Most rows of a list read into a zone's queue (a Qobuz playlist can hold thousands).
+pub const LIST_MAX: usize = 1000;
+
+/// All rows of a speaker list, up to [`LIST_MAX`].
+async fn read_list(backend: &dyn SpeakerBackend, path: &str) -> Result<Vec<serde_json::Value>> {
+    let mut rows = Vec::new();
+    loop {
+        let page = backend.browse(path, rows.len(), LIST_PAGE).await?;
+        let read = page.rows.len();
+        rows.extend(page.rows);
+        // A full page may be followed by more even when `total` says otherwise (or is 0).
+        let last_page = read < LIST_PAGE && rows.len() >= page.total;
+        if read == 0 || last_page || rows.len() >= LIST_MAX {
+            break;
+        }
+    }
+    rows.truncate(LIST_MAX);
+    Ok(rows)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -92,6 +122,8 @@ struct ZoneShared {
     refresh: Notify,
     /// Last volume queued for the speaker and when: taken as current until polls catch up.
     commanded_volume: Mutex<Option<(u8, Instant)>>,
+    /// The list ([`SpeakerStatus::list_path`]) the zone's queue is read from (empty: none).
+    listed: Mutex<String>,
 }
 
 /// How long a queued volume counts as the speaker's volume. Speakers report a change a moment
@@ -189,10 +221,17 @@ impl SpeakerManager {
     pub fn sync(&mut self, targets: &[ZoneSpeakerTarget]) {
         let wanted: HashMap<usize, &ZoneSpeakerTarget> =
             targets.iter().map(|t| (t.player_id, t)).collect();
+        let events = &self.events;
         self.zones.retain(|player_id, zone| {
             let keep = wanted.get(player_id).is_some_and(|t| **t == zone.target);
             if !keep {
                 info!(player_id, speaker_id = %zone.target.speaker_id, "speaker unbound from zone");
+                // The queue was this speaker's list: clear it.
+                let _ = events.try_send(SpeakerEvent::Queue {
+                    player_id: *player_id,
+                    list_path: String::new(),
+                    rows: Vec::new(),
+                });
             }
             keep
         });
@@ -353,6 +392,19 @@ impl SpeakerManager {
 
     /// Forget the zone's last reported status and poll now, so its current status is
     /// published again — e.g. after a Cast radio session that owned the zone has ended.
+    /// Whether a [`SpeakerEvent::Queue`] for `list_path` is still the zone's list: rows read
+    /// for a list the speaker has left since are stale. An unbound zone takes only a clear.
+    pub fn is_listed(&self, player_id: usize, list_path: &str) -> bool {
+        match self.zones.get(&player_id) {
+            Some(zone) => zone
+                .shared
+                .listed
+                .lock()
+                .is_ok_and(|listed| *listed == list_path),
+            None => list_path.is_empty(),
+        }
+    }
+
     pub fn refresh(&self, player_id: usize) {
         if let Some(zone) = self.zones.get(&player_id) {
             if let Ok(mut last) = zone.shared.last.lock() {
@@ -458,6 +510,7 @@ impl ZoneTask {
                 SpeakerStatus::unreachable()
             }
         };
+        self.watch_list(&status);
         let changed = {
             let mut last = self.shared.last.lock().expect("speaker status lock");
             let changed = last.as_ref() != Some(&status);
@@ -473,6 +526,46 @@ impl ZoneTask {
                 })
                 .await
                 .is_ok()
+    }
+
+    /// When the speaker starts playing from another list (or from none), read its rows in the
+    /// background and report them as [`SpeakerEvent::Queue`]: a KEF fetches a page from
+    /// airable's servers, which takes seconds, so polls do not wait for it.
+    fn watch_list(&mut self, status: &SpeakerStatus) {
+        // A dropout keeps the queue: it would empty and be read again when the speaker answers.
+        if status.power == SpeakerPower::Unreachable {
+            return;
+        }
+        {
+            let mut listed = self.shared.listed.lock().expect("speaker list lock");
+            if *listed == status.list_path {
+                return;
+            }
+            listed.clone_from(&status.list_path);
+        }
+        let backend = Arc::clone(&self.backend);
+        let events = self.events.clone();
+        let player_id = self.player_id;
+        let list_path = status.list_path.clone();
+        tokio::spawn(async move {
+            let rows = if list_path.is_empty() {
+                Vec::new()
+            } else {
+                read_list(backend.as_ref(), &list_path)
+                    .await
+                    .unwrap_or_else(|e| {
+                        warn!(player_id, list_path = %list_path, error = %e, "speaker list not read");
+                        Vec::new()
+                    })
+            };
+            let _ = events
+                .send(SpeakerEvent::Queue {
+                    player_id,
+                    list_path,
+                    rows,
+                })
+                .await;
+        });
     }
 
     /// Run a command; returns whether it already polled the speaker afterwards.
@@ -858,6 +951,8 @@ mod tests {
             target(1, "kef-on", SpeakerKind::KefStream800),
             target(2, "naim-gone", SpeakerKind::NaimStream800),
         ]);
+        // Rebinding zone 2 clears its queue first.
+        assert_eq!(next_queue(&mut rx).await, (String::new(), 0));
         next_status(&mut rx).await;
         assert!(same(pick(&manager), &kef_on));
     }
@@ -901,6 +996,112 @@ mod tests {
         manager.command(3, SpeakerCommand::Skip(false)).unwrap();
         status_matching(&mut rx, |s| s.position_s == 0).await;
         assert_eq!(fake.commands(), vec![SpeakerCommand::Skip(false)]);
+    }
+
+    /// The next queue event, skipping status reports.
+    async fn next_queue(rx: &mut mpsc::Receiver<SpeakerEvent>) -> (String, usize) {
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .expect("speaker event")
+                .expect("channel open");
+            if let SpeakerEvent::Queue {
+                list_path, rows, ..
+            } = event
+            {
+                return (list_path, rows.len());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_list_is_read_in_pages_and_reported_once() {
+        let list = "qobuz:/playlist?id=7";
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
+            mode: Some(Mode::Play),
+            list_path: list.into(),
+            ..Default::default()
+        });
+        let rows: Vec<_> = (0..LIST_PAGE + 5)
+            .map(|i| serde_json::json!({"type": "audio", "path": format!("qobuz:/track?id={i}")}))
+            .collect();
+        fake.folders.lock().unwrap().insert(
+            list.into(),
+            super::super::ServiceRows {
+                total: rows.len(),
+                rows,
+            },
+        );
+        let (mut manager, mut rx) = manager_with(&fake, fast());
+        manager.sync(&[target(3, "naim")]);
+        assert_eq!(next_queue(&mut rx).await, (list.to_string(), LIST_PAGE + 5));
+
+        // Playing from no list clears the queue; a list that cannot be read reports none.
+        fake.status.lock().unwrap().list_path = String::new();
+        assert_eq!(next_queue(&mut rx).await, (String::new(), 0));
+        fake.status.lock().unwrap().list_path = "qobuz:/album?id=missing".into();
+        assert_eq!(
+            next_queue(&mut rx).await,
+            ("qobuz:/album?id=missing".to_string(), 0)
+        );
+        // Rows read for a list the speaker has left are stale.
+        assert!(manager.is_listed(3, "qobuz:/album?id=missing"));
+        assert!(!manager.is_listed(3, list));
+
+        // Unbinding clears the queue; an unbound zone takes only a clear.
+        manager.sync(&[]);
+        assert_eq!(next_queue(&mut rx).await, (String::new(), 0));
+        assert!(manager.is_listed(3, ""));
+        assert!(!manager.is_listed(3, list));
+    }
+
+    #[tokio::test]
+    async fn a_dropout_keeps_the_queue() {
+        let list = "qobuz:/playlist?id=9";
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
+            mode: Some(Mode::Play),
+            list_path: list.into(),
+            ..Default::default()
+        });
+        fake.folders.lock().unwrap().insert(
+            list.into(),
+            super::super::ServiceRows {
+                total: 1,
+                rows: vec![serde_json::json!({"type": "audio", "path": "qobuz:/track?id=1"})],
+            },
+        );
+        let (mut manager, mut rx) = manager_with(&fake, fast());
+        manager.sync(&[target(3, "naim")]);
+        assert_eq!(next_queue(&mut rx).await, (list.to_string(), 1));
+
+        *fake.fail.lock().unwrap() = true;
+        status_matching(&mut rx, |s| s.power == SpeakerPower::Unreachable).await;
+        assert!(manager.is_listed(3, list));
+        *fake.fail.lock().unwrap() = false;
+        status_matching(&mut rx, |s| s.power != SpeakerPower::Unreachable).await;
+        // No clear and no second read once it answers again.
+        let quiet = tokio::time::timeout(Duration::from_millis(200), next_queue(&mut rx)).await;
+        assert!(quiet.is_err(), "queue reported again: {quiet:?}");
+    }
+
+    #[tokio::test]
+    async fn a_list_without_a_total_is_read_until_a_short_page() {
+        let list = "qobuz:/album?id=8";
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
+            mode: Some(Mode::Play),
+            list_path: list.into(),
+            ..Default::default()
+        });
+        let rows: Vec<_> = (0..LIST_PAGE + 5)
+            .map(|i| serde_json::json!({"type": "audio", "path": format!("qobuz:/track?id={i}")}))
+            .collect();
+        fake.folders
+            .lock()
+            .unwrap()
+            .insert(list.into(), super::super::ServiceRows { total: 0, rows });
+        let (mut manager, mut rx) = manager_with(&fake, fast());
+        manager.sync(&[target(3, "naim")]);
+        assert_eq!(next_queue(&mut rx).await, (list.to_string(), LIST_PAGE + 5));
     }
 
     #[tokio::test]

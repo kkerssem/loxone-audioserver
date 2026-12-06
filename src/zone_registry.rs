@@ -9,8 +9,19 @@ use std::time::{Duration, Instant};
 use crate::player_state::{Mode, PlayerState, Playerid};
 use crate::zone_volume;
 
-/// Dedup fingerprint for fan-out (omits scrubber `time`).
-pub type FanoutDedupKey = (usize, String, i64, String, String, String, i32, u8, u8);
+/// Dedup fingerprint for fan-out (omits scrubber `time`; includes the playing queue row `qid`).
+pub type FanoutDedupKey = (
+    usize,
+    String,
+    i64,
+    String,
+    String,
+    String,
+    i32,
+    u8,
+    u8,
+    Option<String>,
+);
 
 /// Who owns playback for a Loxone zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,6 +336,7 @@ pub fn state_broadcast_key(state: &PlayerState) -> FanoutDedupKey {
         state.volume as i32,
         state.plrepeat,
         state.plshuffle,
+        state.qid.clone(),
     )
 }
 
@@ -847,6 +859,10 @@ mod tests {
         let mut c = a.clone();
         c.plshuffle = 1;
         assert_ne!(state_broadcast_key(&a), state_broadcast_key(&c));
+        // The queue panel marks the playing row by `qid`.
+        let mut d = a.clone();
+        d.qid = Some("0123456789ab".into());
+        assert_ne!(state_broadcast_key(&a), state_broadcast_key(&d));
     }
 
     #[test]

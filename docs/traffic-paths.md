@@ -29,7 +29,7 @@ Historical captures: [`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt) (
 | Volume absolute | `volume/{n}` (slider / structure) | unclear | **7095 only** (+ matching `audio/cfg/volumes`) | **7091 + 7095** |
 | Repeat | `repeat/{mode}` | 7091 | **7091 only** | **7091 + 7095** |
 | Seek | `position/{seconds}` | 7091 | **7091 only** — wire value is seconds | **7091 + 7095** |
-| Queue browse | `getqueue` | 7091 | **7091** (primary UI path) | **7091 + 7095** — empty queue (`remote` router; 7095 via [`try_dispatch_getqueue`](../src/remote/mod.rs) fallback) |
+| Queue browse | `getqueue` | 7091 | **7091** (primary UI path) | **7091 + 7095** — the zone's Qobuz list, else empty ([`zone_queue`](../src/zone_queue.rs); `remote` router; 7095 via [`try_dispatch_getqueue`](../src/remote/mod.rs) fallback) |
 | Zone loudness | `loudness`, `loudness/0`, `loudness/1` | 7091 | **7091 only** | **7091 + 7095** |
 | Zone equalizer | `geteq`, `seteq`, `equalizer` | 7091 | **7091 only** (e.g. `audio/cfg/geteq/2` in audit) | **7091 + 7095** |
 | EQ transfer (“Apply settings to…”) | `seteq` per target zone on ✓ only | 7091 | Zone list is **Loxone structure**, not audioserver — see [web-ui-protocol.md § Transfer EQ](web-ui-protocol.md#transfer-eq-apply-settings-to) | **7091 + 7095** |

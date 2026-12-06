@@ -30,6 +30,7 @@ mod zone_audio_prefs;
 mod zone_enrich;
 mod zone_equalizer;
 mod zone_publish;
+mod zone_queue;
 mod zone_registry;
 mod zone_transport;
 mod zone_volume;
