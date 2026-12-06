@@ -79,6 +79,7 @@ pub fn status_to_player_state(playerid: Playerid, status: &SpeakerStatus) -> Pla
     }
 
     let mode = status.mode.clone().unwrap_or(Mode::Stop);
+    let loxone_radio = loxone_radio_audiotype(status);
     state.audiotype = audiotype_for_source(&status.source);
     state.title = status.title.clone();
     if state.title.is_empty() && state.audiotype == AUDIOTYPE_LINEIN {
@@ -109,13 +110,37 @@ pub fn status_to_player_state(playerid: Playerid, status: &SpeakerStatus) -> Pla
             state.station = status.title.clone();
         } else {
             state.station = status.station_name.clone();
-            if state.title == state.station {
+            if state.title == state.station && loxone_radio.is_none() {
                 // Nothing about the song: show the station name once.
                 state.title.clear();
             }
         }
     }
+    if let Some(audiotype) = loxone_radio {
+        // A Loxone radio station played through the speaker's renderer: shown as Cast radio is
+        // (`radio::build_radio_player_state`). The Loxone App refreshes the shown station and
+        // cover when the title changes, so an empty title kept showing the previous station.
+        state.audiotype = audiotype;
+        if state.title.is_empty() {
+            state.title = state.station.clone();
+        }
+    }
     state
+}
+
+/// Audio type of a Loxone radio station (TuneIn, custom stream, URL) that the speaker plays
+/// for us; `None` for anything the speaker plays by itself.
+fn loxone_radio_audiotype(status: &SpeakerStatus) -> Option<u8> {
+    use crate::radio::{AUDIOTYPE_CUSTOM_FILE, AUDIOTYPE_RADIO};
+    let audiopath = &status.station.as_ref()?.audiopath;
+    if !crate::radio::is_radio_audiopath(audiopath) {
+        return None;
+    }
+    Some(if audiopath.starts_with("tunein:") {
+        AUDIOTYPE_RADIO
+    } else {
+        AUDIOTYPE_CUSTOM_FILE
+    })
 }
 
 #[cfg(test)]
@@ -283,6 +308,49 @@ mod tests {
         };
         let state = status_to_player_state(Playerid(4), &quiet);
         assert_eq!(state.station, "Radio Paradise Main Mix");
+        assert!(state.title.is_empty());
+    }
+
+    /// A station from the Loxone App, played through the speaker's renderer, is shown as Cast
+    /// radio is: the title carries the station, or the Loxone App keeps showing the previous one.
+    #[test]
+    fn loxone_radio_on_the_speaker_shows_like_cast_radio() {
+        let station = |audiopath: &str| {
+            Some(std::sync::Arc::new(crate::speaker::SpeakerStation {
+                audiopath: audiopath.into(),
+                media: serde_json::json!({ "audiopath": audiopath }),
+            }))
+        };
+        let tunein = SpeakerStatus {
+            live: true,
+            title: "NPO 3FM".into(),
+            station_name: "NPO 3FM".into(),
+            source: "upnp".into(),
+            station: station("tunein:station:s6707"),
+            ..playing()
+        };
+        let state = status_to_player_state(Playerid(4), &tunein);
+        assert_eq!(
+            (state.station.as_str(), state.title.as_str()),
+            ("NPO 3FM", "NPO 3FM")
+        );
+        assert_eq!(state.audiotype, crate::radio::AUDIOTYPE_RADIO);
+        assert_eq!(state.audiopath, "tunein:station:s6707");
+
+        let custom = SpeakerStatus {
+            station: station("custom:station:abc"),
+            ..tunein.clone()
+        };
+        let state = status_to_player_state(Playerid(4), &custom);
+        assert_eq!(state.audiotype, crate::radio::AUDIOTYPE_CUSTOM_FILE);
+        assert_eq!(state.title, "NPO 3FM");
+
+        // The speaker's own station keeps showing its name once.
+        let own = SpeakerStatus {
+            station: station("speaker:radio:0a1b2c3d"),
+            ..tunein
+        };
+        let state = status_to_player_state(Playerid(4), &own);
         assert!(state.title.is_empty());
     }
 
