@@ -209,7 +209,7 @@ pub(crate) struct RoomFavsResult {
 #[derive(Clone, Debug)]
 pub enum IoEvent {
     HardwareState(HardwareState),
-    State(PlayerState),
+    State(crate::zone_publish::StateEvent),
     /// Loxone config handshake progress (setconfig → ready).
     ConfigUpdated(crate::loxone_config::LoxoneRuntimeState),
     /// Custom radio stream list changed (`radios/add|del|modify`).
@@ -309,6 +309,8 @@ pub enum IoCommand {
     /// `audio/{id}/repeat/{0|1|3}`: off, the list, the track.
     Repeat(Playerid, Repeat),
     Status(Playerid, oneshot::Sender<PlayerState>),
+    /// [`IoCommand::Status`] for several zones in one round trip (connect, lag resync).
+    Statuses(Vec<Playerid>, oneshot::Sender<Vec<PlayerState>>),
     AllPlayerStatus(oneshot::Sender<Vec<PlayerState>>),
     /// `None` = toggle current shuffle; `Some` = explicit on/off (`shuffle/0|1`,
     /// `shuffle/enable|disable`).

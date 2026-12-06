@@ -11,6 +11,22 @@ use super::matcher::{forget_known_cast_devices, known_cast_device, resolve_cast_
 
 /// How long to try a remembered Cast address before browsing again.
 const KNOWN_DEVICE_CONNECT: Duration = Duration::from_secs(3);
+/// Budget for connecting to a Cast device. Without it a device that is off the network holds
+/// the caller (the coordinator loop) for the operating system's TCP timeout, a minute or more.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Budget for play, pause, volume and stop. Loading a stream launches the receiver app, which
+/// can take longer; it keeps the client's own request timeout.
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Run a Cast control request within [`CONTROL_TIMEOUT`].
+async fn within_control_timeout<T>(
+    what: &str,
+    request: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::time::timeout(CONTROL_TIMEOUT, request)
+        .await
+        .map_err(|_| anyhow::anyhow!("{what} timed out"))?
+}
 
 /// Connect to the zone's Cast device. The device found by an earlier browse is tried first, so
 /// no mDNS browse is needed; if it cannot be reached (address changed, device gone) the
@@ -40,11 +56,13 @@ pub async fn connect_zone_cast(
 }
 
 pub async fn connect_cast(host: &str, port: u16) -> Result<CastClient> {
-    CastClient::builder(host, port)
+    let connect = CastClient::builder(host, port)
         .verify_tls(false)
         .auto_reconnect(true)
-        .connect()
+        .connect();
+    tokio::time::timeout(CONNECT_TIMEOUT, connect)
         .await
+        .map_err(|_| anyhow::anyhow!("Cast connect {host}:{port} timed out"))?
         .with_context(|| format!("Cast connect {host}:{port}"))
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
@@ -79,39 +97,51 @@ pub async fn cast_load_stream(
 }
 
 pub async fn cast_play(client: &CastClient) -> Result<()> {
-    client
-        .play()
-        .await
-        .context("Cast play")
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(())
+    within_control_timeout("Cast play", async {
+        client
+            .play()
+            .await
+            .context("Cast play")
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn cast_pause(client: &CastClient) -> Result<()> {
-    client
-        .pause()
-        .await
-        .context("Cast pause")
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(())
+    within_control_timeout("Cast pause", async {
+        client
+            .pause()
+            .await
+            .context("Cast pause")
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn cast_stop(client: &CastClient) -> Result<()> {
-    let _ = client.stop_media().await;
-    client
-        .disconnect()
-        .await
-        .context("Cast disconnect")
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(())
+    within_control_timeout("Cast stop", async {
+        let _ = client.stop_media().await;
+        client
+            .disconnect()
+            .await
+            .context("Cast disconnect")
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    })
+    .await
 }
 
 pub async fn cast_set_volume(client: &CastClient, level_0_100: u8) -> Result<()> {
     let level = (level_0_100 as f32 / 100.0).clamp(0.0, 1.0);
-    client
-        .set_volume(level)
-        .await
-        .context("Cast set volume")
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(())
+    within_control_timeout("Cast set volume", async {
+        client
+            .set_volume(level)
+            .await
+            .context("Cast set volume")
+            .map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(())
+    })
+    .await
 }

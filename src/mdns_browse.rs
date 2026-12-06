@@ -1,16 +1,46 @@
-//! Generic mDNS browse loop used by Google Cast discovery.
+//! Generic mDNS browse loop used by Cast and speaker discovery.
+//!
+//! One daemon serves every browse for the life of the process: starting one per browse cost a
+//! thread, sockets and a blocking shutdown each time. A service type is browsed by one caller
+//! at a time, since the daemon keeps a single listener per type.
 
 use anyhow::{Context, Result};
-use mdns_sd::ResolvedService;
+use mdns_sd::{ResolvedService, ServiceDaemon};
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tracing::warn;
+
+/// The shared daemon, started on first use (and again if starting failed).
+fn daemon() -> Result<ServiceDaemon> {
+    static DAEMON: Mutex<Option<ServiceDaemon>> = Mutex::new(None);
+    let mut slot = DAEMON.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(daemon) = slot.as_ref() {
+        return Ok(daemon.clone());
+    }
+    let daemon = ServiceDaemon::new().context("create mDNS daemon")?;
+    *slot = Some(daemon.clone());
+    Ok(daemon)
+}
+
+/// The lock that keeps browses of `service_type` one at a time.
+fn type_lock(service_type: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
+    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+    locks
+        .get_or_insert_with(HashMap::new)
+        .entry(service_type.to_string())
+        .or_default()
+        .clone()
+}
 
 pub async fn browse_mdns_resolved(
     service_type: &str,
     timeout: Duration,
 ) -> Result<Vec<ResolvedService>> {
-    let mdns = mdns_sd::ServiceDaemon::new().context("create mDNS daemon")?;
+    let lock = type_lock(service_type);
+    let _browsing = lock.lock().await;
+    let mdns = daemon()?;
     let receiver = mdns
         .browse(service_type)
         .with_context(|| format!("browse {service_type}"))?;
@@ -45,10 +75,10 @@ pub async fn browse_mdns_resolved(
     }
 
     let list: Vec<ResolvedService> = pending.into_values().collect();
-    drop(receiver);
-    if let Ok(status_rx) = mdns.shutdown() {
-        let _ = status_rx.recv_timeout(Duration::from_millis(500));
+    if let Err(e) = mdns.stop_browse(service_type) {
+        warn!(service_type, error = %e, "mdns stop browse failed");
     }
+    drop(receiver);
     Ok(list)
 }
 

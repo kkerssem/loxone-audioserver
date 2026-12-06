@@ -286,12 +286,8 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                             }
                         },
                         IoEvent::ConfigUpdated(_state) => {},
-                        IoEvent::State(state) => {
-                            let broadcast = serde_json::to_string(&json!({
-                                "audio_event": [state.clone()],
-                            }))
-                            .unwrap();
-                            if socket.send(Message::from(broadcast)).await.is_err() {
+                        IoEvent::State(event) => {
+                            if socket.send(Message::Text(event.wire())).await.is_err() {
                                 return;
                             }
                         },

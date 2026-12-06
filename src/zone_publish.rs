@@ -1,16 +1,52 @@
 //! Commit zone snapshots to [`ZoneRegistry`] and fan-out `IoEvent::State` (`audio_event`).
 
+use std::ops::Deref;
+
+use axum::extract::ws::Utf8Bytes;
 use tokio::sync::broadcast;
 
 use crate::player_state::PlayerState;
 use crate::remote::IoEvent;
 use crate::zone_registry::{ApplyOutcome, PlaybackSource, ZoneRegistry, ZoneUpdate};
 
+/// A published zone state with its `audio_event` frame, serialized once for every client.
+#[derive(Clone, Debug)]
+pub struct StateEvent {
+    pub state: PlayerState,
+    wire: Utf8Bytes,
+}
+
+impl StateEvent {
+    /// The `{"audio_event":[state]}` text frame (cheap to clone).
+    pub fn wire(&self) -> Utf8Bytes {
+        self.wire.clone()
+    }
+}
+
+impl From<PlayerState> for StateEvent {
+    fn from(state: PlayerState) -> Self {
+        let wire = serde_json::to_string(&serde_json::json!({ "audio_event": [&state] }))
+            .expect("serialize audio_event");
+        Self {
+            state,
+            wire: wire.into(),
+        }
+    }
+}
+
+impl Deref for StateEvent {
+    type Target = PlayerState;
+
+    fn deref(&self) -> &PlayerState {
+        &self.state
+    }
+}
+
 /// Send one `IoEvent::State` (`audio_event`) to all connected 7091 / 7095 clients.
 ///
 /// A send error only means no client is subscribed right now, which is normal.
 pub fn fanout_player_state(state: PlayerState, events: &broadcast::Sender<IoEvent>) {
-    let _ = events.send(IoEvent::State(state));
+    let _ = events.send(IoEvent::State(state.into()));
 }
 
 /// Apply a zone update and fan-out `audio_event` when the wire snapshot changed.

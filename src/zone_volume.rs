@@ -18,12 +18,7 @@ pub fn init() {
 }
 
 pub fn get(playerid: Playerid) -> Option<ZoneVolume> {
-    let config = ZoneConfig::get();
-    config
-        .players
-        .iter()
-        .find(|p| p.player_id == playerid.0)
-        .and_then(player_volume)
+    ZoneConfig::with_player(playerid.0, player_volume).flatten()
 }
 
 pub fn display_volume(playerid: Playerid) -> f32 {
@@ -39,18 +34,17 @@ pub fn display_volume(playerid: Playerid) -> f32 {
 
 /// Volume to apply when starting playback from stop (Loxone Variable Default Volume aware).
 pub fn startup_volume(playerid: Playerid) -> u8 {
-    let config = ZoneConfig::get();
-    let Some(player) = config.players.iter().find(|p| p.player_id == playerid.0) else {
-        return DEFAULT_FALLBACK_LEVEL;
-    };
-    if player.variable_default_volume {
-        player.volume_level.unwrap_or(DEFAULT_FALLBACK_LEVEL)
-    } else {
-        let raw = player
-            .loxone_default_percent
-            .unwrap_or(DEFAULT_FALLBACK_LEVEL);
-        clamp_volume_to_preset(raw, player)
-    }
+    ZoneConfig::with_player(playerid.0, |player| {
+        if player.variable_default_volume {
+            player.volume_level.unwrap_or(DEFAULT_FALLBACK_LEVEL)
+        } else {
+            let raw = player
+                .loxone_default_percent
+                .unwrap_or(DEFAULT_FALLBACK_LEVEL);
+            clamp_volume_to_preset(raw, player)
+        }
+    })
+    .unwrap_or(DEFAULT_FALLBACK_LEVEL)
 }
 
 pub fn clamp_volume_to_preset(raw: u8, player: &PlayerMapping) -> u8 {

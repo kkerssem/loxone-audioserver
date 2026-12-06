@@ -53,6 +53,17 @@ pub struct PollTiming {
     pub wake_timeout: Duration,
 }
 
+/// Longest wait between polls of an unreachable speaker.
+const MAX_UNREACHABLE_WAIT: Duration = Duration::from_secs(60);
+
+/// While a speaker is unreachable, polls back off from the idle interval, doubling to
+/// [`MAX_UNREACHABLE_WAIT`]. A command or a refresh still polls at once.
+fn unreachable_wait(timing: &PollTiming, failures: u32) -> Option<Duration> {
+    let over = failures.checked_sub(timing.failures_until_unreachable)?;
+    let wait = timing.idle.saturating_mul(1 << over.min(8));
+    Some(wait.min(MAX_UNREACHABLE_WAIT))
+}
+
 impl Default for PollTiming {
     fn default() -> Self {
         Self {
@@ -505,6 +516,9 @@ impl ZoneTask {
     }
 
     fn next_wait(&self) -> Duration {
+        if let Some(wait) = unreachable_wait(&self.timing, self.failures) {
+            return wait;
+        }
         let settling = self.fast_until.is_some_and(|until| Instant::now() < until);
         let playing = self
             .shared
@@ -560,6 +574,18 @@ mod tests {
     use super::super::SpeakerPower;
     use super::*;
     use crate::player_state::Mode;
+
+    #[test]
+    fn an_unreachable_speaker_is_polled_less_and_less_often() {
+        let timing = PollTiming::default();
+        assert_eq!(unreachable_wait(&timing, 0), None);
+        assert_eq!(unreachable_wait(&timing, 2), None);
+        assert_eq!(unreachable_wait(&timing, 3), Some(timing.idle));
+        assert_eq!(unreachable_wait(&timing, 4), Some(timing.idle * 2));
+        assert_eq!(unreachable_wait(&timing, 6), Some(timing.idle * 8));
+        assert_eq!(unreachable_wait(&timing, 7), Some(MAX_UNREACHABLE_WAIT));
+        assert_eq!(unreachable_wait(&timing, 400), Some(MAX_UNREACHABLE_WAIT));
+    }
 
     fn fast() -> PollTiming {
         PollTiming {

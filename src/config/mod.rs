@@ -12,8 +12,11 @@ pub use zone::*;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
-use std::sync::{LazyLock, RwLock};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex, RwLock};
+use std::time::Duration;
+use tokio::sync::Notify;
 use tracing::warn;
 
 pub const CONFIG_FILENAME: &str = "audioserver-config.json";
@@ -66,6 +69,19 @@ pub enum Keep {
 static CACHE: LazyLock<RwLock<AudioserverConfigFile>> =
     LazyLock::new(|| RwLock::new(AudioserverConfigFile::default()));
 
+/// The player rows as last loaded or committed: what an update restores lost device mappings
+/// from. It stands for the file, which is no longer read back on every update.
+static COMMITTED_PLAYERS: Mutex<Option<Vec<PlayerMapping>>> = Mutex::new(None);
+
+/// Set once [`spawn_flusher`] runs: saves then only mark the config changed.
+static DEFERRED: AtomicBool = AtomicBool::new(false);
+/// The cache holds changes not yet written.
+static DIRTY: AtomicBool = AtomicBool::new(false);
+static FLUSH: Notify = Notify::const_new();
+
+/// How long a change waits to be written, so a burst (volume, track changes) is one write.
+pub const FLUSH_DELAY: Duration = Duration::from_secs(2);
+
 #[cfg(test)]
 static TEST_CONFIG_PATH: LazyLock<RwLock<Option<PathBuf>>> = LazyLock::new(|| RwLock::new(None));
 
@@ -94,12 +110,19 @@ impl AudioserverConfigFile {
             );
             Self::default()
         };
+        Self::set_committed_players(&cfg);
         *CACHE.write().expect("config lock") = cfg;
         Ok(())
     }
 
     pub fn get() -> Self {
         CACHE.read().expect("config lock").clone()
+    }
+
+    /// Read the config without copying it. `f` runs under the config lock: it must not update
+    /// the config.
+    pub fn with<R>(f: impl FnOnce(&Self) -> R) -> R {
+        f(&CACHE.read().expect("config lock"))
     }
 
     pub fn update<F, R>(f: F) -> Result<R>
@@ -116,31 +139,31 @@ impl AudioserverConfigFile {
     where
         F: FnOnce(&mut Self) -> Result<R>,
     {
-        let on_disk = match keep {
-            Keep::Nothing => None,
-            _ => Self::load_preserved_from_disk(),
-        };
         let mut guard = CACHE.write().expect("config lock");
         let out = f(&mut guard)?;
-        if let Some(ref disk) = on_disk {
-            let edited = match &keep {
-                Keep::MappingsExcept(ids) => ids.as_slice(),
-                _ => &[],
-            };
-            Self::apply_preserved_from_disk(&mut guard, disk, edited);
+        if keep != Keep::Nothing {
+            if let Some(committed) = Self::committed_players() {
+                let edited = match &keep {
+                    Keep::MappingsExcept(ids) => ids.as_slice(),
+                    _ => &[],
+                };
+                Self::apply_preserved(&mut guard, &committed, edited);
+            }
         }
+        Self::set_committed_players(&guard);
         guard.save_to_disk()?;
         Ok(out)
     }
 
     #[cfg(test)]
     pub fn save(&self) -> Result<()> {
-        let preserved = Self::load_preserved_from_disk();
-        *CACHE.write().expect("config lock") = self.clone();
+        let committed = Self::committed_players();
         let mut guard = CACHE.write().expect("config lock");
-        if let Some(ref disk) = preserved {
-            Self::apply_preserved_from_disk(&mut guard, disk, &[]);
+        *guard = self.clone();
+        if let Some(ref committed) = committed {
+            Self::apply_preserved(&mut guard, committed, &[]);
         }
+        Self::set_committed_players(&guard);
         guard.save_to_disk()
     }
 
@@ -182,53 +205,102 @@ impl AudioserverConfigFile {
         Ok(cfg)
     }
 
+    /// Write now, or, once [`spawn_flusher`] runs, mark the config changed for the next flush.
     fn save_to_disk(&self) -> Result<()> {
         #[cfg(test)]
         if !Self::test_disk_redirect_active() {
             return Ok(());
         }
-        let path = Self::disk_path();
-        let data = serde_json::to_string_pretty(self).context("serialize audioserver config")?;
-        std::fs::write(&path, data).with_context(|| format!("write {}", path.display()))
+        if DEFERRED.load(Ordering::Acquire) {
+            DIRTY.store(true, Ordering::Release);
+            FLUSH.notify_one();
+            return Ok(());
+        }
+        Self::write_atomically(&Self::disk_path(), self)
     }
 
-    /// Read the on-disk config before acquiring the write lock (player mappings).
-    fn load_preserved_from_disk() -> Option<AudioserverConfigFile> {
+    /// Write through a temporary file and a rename, so a crash never leaves half a file.
+    fn write_atomically(path: &Path, cfg: &Self) -> Result<()> {
+        let data = serde_json::to_string_pretty(cfg).context("serialize audioserver config")?;
+        Self::write_data(path, &data)
+    }
+
+    fn write_data(path: &Path, data: &str) -> Result<()> {
+        let mut partial = path.as_os_str().to_owned();
+        partial.push(".tmp");
+        let partial = PathBuf::from(partial);
+        std::fs::write(&partial, data).with_context(|| format!("write {}", partial.display()))?;
+        std::fs::rename(&partial, path).with_context(|| format!("rename to {}", path.display()))
+    }
+
+    /// Write pending changes now. Called by the flush task, at shutdown and before the file is
+    /// copied; a failed write stays pending.
+    pub fn flush() {
+        if !DIRTY.swap(false, Ordering::AcqRel) {
+            return;
+        }
+        let data = {
+            let guard = CACHE.read().expect("config lock");
+            serde_json::to_string_pretty(&*guard)
+        };
+        let result = data
+            .context("serialize audioserver config")
+            .and_then(|data| Self::write_data(&Self::disk_path(), &data));
+        if let Err(e) = result {
+            DIRTY.store(true, Ordering::Release);
+            warn!(path = CONFIG_FILENAME, error = %e, "failed to save audioserver config");
+        }
+    }
+
+    /// From now on, saves are written by a task at most every [`FLUSH_DELAY`].
+    pub fn spawn_flusher() -> tokio::task::JoinHandle<()> {
+        DEFERRED.store(true, Ordering::Release);
+        tokio::spawn(async {
+            loop {
+                FLUSH.notified().await;
+                tokio::time::sleep(FLUSH_DELAY).await;
+                if let Err(e) = tokio::task::spawn_blocking(Self::flush).await {
+                    warn!(error = %e, "audioserver config flush task failed");
+                }
+            }
+        })
+    }
+
+    fn committed_players() -> Option<Vec<PlayerMapping>> {
         #[cfg(test)]
         if !Self::test_disk_redirect_active() {
             return None;
         }
-        let path = Self::disk_path();
-        if !path.exists() {
-            return None;
-        }
-        Self::read_from_disk().ok()
+        COMMITTED_PLAYERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
-    /// When in-memory player rows lost device mappings, restore from disk before saving.
-    /// Players in `edited` keep exactly what the edit left.
-    fn apply_preserved_from_disk(
+    fn set_committed_players(cfg: &Self) {
+        *COMMITTED_PLAYERS.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(cfg.audioserver.players.clone());
+    }
+
+    /// When in-memory player rows lost device mappings, restore them from the last committed
+    /// rows before saving. Players in `edited` keep exactly what the edit left.
+    fn apply_preserved(
         file: &mut AudioserverConfigFile,
-        disk: &AudioserverConfigFile,
+        committed: &[PlayerMapping],
         edited: &[usize],
     ) {
         if file.audioserver.players.is_empty() {
-            if disk
-                .audioserver
-                .players
-                .iter()
-                .any(|p| p.has_preserved_mapping_fields())
-            {
+            if committed.iter().any(|p| p.has_preserved_mapping_fields()) {
                 warn!(
-                    players = disk.audioserver.players.len(),
-                    "restoring player rows from disk — in-memory config omitted players on save"
+                    players = committed.len(),
+                    "restoring player rows — in-memory config omitted players on save"
                 );
-                file.audioserver.players = disk.audioserver.players.clone();
+                file.audioserver.players = committed.to_vec();
             }
             return;
         }
 
-        for disk_player in &disk.audioserver.players {
+        for disk_player in committed {
             if edited.contains(&disk_player.player_id) {
                 continue;
             }
@@ -241,7 +313,7 @@ impl AudioserverConfigFile {
                 if mem_player.restore_preserved_fields_from(disk_player) {
                     warn!(
                         player_id = mem_player.player_id,
-                        "restoring device mapping from disk — in-memory row omitted device ids on save"
+                        "restoring device mapping — in-memory row omitted device ids on save"
                     );
                 }
             }
@@ -252,6 +324,7 @@ impl AudioserverConfigFile {
 #[cfg(test)]
 impl AudioserverConfigFile {
     pub fn reset_cache_for_test(config: AudioserverConfigFile) {
+        Self::set_committed_players(&config);
         *CACHE.write().expect("config lock") = config;
     }
 
@@ -518,6 +591,31 @@ mod tests {
             assert_eq!(loaded.audioserver.players[0].player_id, 4);
             let on_disk = std::fs::read_to_string(&path).unwrap();
             assert!(on_disk.contains("c431e9d77cba7b8a3c2fde5fca5eba96"));
+        });
+    }
+
+    #[test]
+    fn flush_writes_pending_changes_once_and_whole() {
+        AudioserverConfigFile::with_test_disk(|path| {
+            let mut cfg = AudioserverConfigFile::default();
+            cfg.audioserver.players = vec![crate::config::PlayerMapping {
+                player_id: 5,
+                name: "Study".into(),
+                ..Default::default()
+            }];
+            AudioserverConfigFile::reset_cache_for_test(cfg);
+            DIRTY.store(true, Ordering::Release);
+            AudioserverConfigFile::flush();
+            assert!(std::fs::read_to_string(&path).unwrap().contains("Study"));
+            assert!(
+                !path.with_extension("json.tmp").exists(),
+                "temporary file left"
+            );
+
+            // Nothing pending: no write.
+            std::fs::remove_file(&path).unwrap();
+            AudioserverConfigFile::flush();
+            assert!(!path.exists());
         });
     }
 

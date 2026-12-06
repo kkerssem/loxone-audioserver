@@ -20,7 +20,7 @@ use crate::{
     cast::CastPlaybackManager,
     connect_bootstrap::load_serial_config,
     loxone_config::{LoxoneRuntimeState, SerialWithConfig, ZoneDescriptor},
-    player_state::{Mode, Playerid},
+    player_state::Playerid,
     remote::{IoCommand, IoEvent},
     speaker::{DiscoveredSpeaker, SpeakerEvent, SpeakerManager},
     zone_registry::{ZoneRegistry, ZoneUpdate},
@@ -127,25 +127,35 @@ pub async fn run(
                 let _ = events.send(IoEvent::ConfigUpdated(runtime.clone()));
             }
             IoCommand::Status(playerid, reply) => {
-                let mut state = registry.snapshot(playerid);
-                if state.title.is_empty()
-                    && matches!(state.mode, Mode::Stop)
-                    && !registry.is_cast_owned(playerid)
-                {
-                    state = status::refresh_zone_from_backends(
-                        playerid,
-                        &zones,
-                        &runtime,
-                        &mac_id,
-                        &cover_proxy_base,
-                        &cast_manager,
-                    )
-                    .await;
-                    status::seed_registry_from_status(&mut registry, &state);
-                } else {
-                    apply_cover_proxy(&mut state, Some(cover_proxy_base.as_str()));
-                }
+                let state = status::zone_status(
+                    playerid,
+                    &mut registry,
+                    &zones,
+                    &runtime,
+                    &mac_id,
+                    &cover_proxy_base,
+                    &cast_manager,
+                )
+                .await;
                 let _ = reply.send(state);
+            }
+            IoCommand::Statuses(playerids, reply) => {
+                let mut states = Vec::with_capacity(playerids.len());
+                for playerid in playerids {
+                    states.push(
+                        status::zone_status(
+                            playerid,
+                            &mut registry,
+                            &zones,
+                            &runtime,
+                            &mac_id,
+                            &cover_proxy_base,
+                            &cast_manager,
+                        )
+                        .await,
+                    );
+                }
+                let _ = reply.send(states);
             }
             IoCommand::AllPlayerStatus(reply) => {
                 let states = status::all_player_states(
@@ -159,9 +169,13 @@ pub async fn run(
                 .await;
                 let _ = reply.send(states);
             }
+            // Browse and search (TuneIn HTTP) need no coordinator state: they run off the loop,
+            // so a slow TuneIn does not hold up transport and status.
             IoCommand::GetMediaFolder(opts) => {
-                let result = browse::handle_get_media_folder(&opts.id, opts.start).await;
-                let _ = opts.sender.send(result);
+                tokio::spawn(async move {
+                    let result = browse::handle_get_media_folder(&opts.id, opts.start).await;
+                    let _ = opts.sender.send(result);
+                });
             }
             IoCommand::GetServiceFolder {
                 service,
@@ -210,14 +224,16 @@ pub async fn run(
                 max_items,
                 sender,
             } => {
-                let result = browse::handle_get_service_folder(
-                    &service,
-                    &folder_id,
-                    start,
-                    max_items,
-                )
-                .await;
-                let _ = sender.send(result);
+                tokio::spawn(async move {
+                    let result = browse::handle_get_service_folder(
+                        &service,
+                        &folder_id,
+                        start,
+                        max_items,
+                    )
+                    .await;
+                    let _ = sender.send(result);
+                });
             }
             IoCommand::GlobalSearch {
                 provider_spec,
@@ -261,8 +277,10 @@ pub async fn run(
                 query,
                 sender,
             } => {
-                let result = browse::handle_global_search(&provider_spec, &query).await;
-                let _ = sender.send(result);
+                tokio::spawn(async move {
+                    let result = browse::handle_global_search(&provider_spec, &query).await;
+                    let _ = sender.send(result);
+                });
             }
             IoCommand::SearchCategory {
                 service,
@@ -272,15 +290,17 @@ pub async fn run(
                 max_items,
                 sender,
             } => {
-                let result = browse::handle_search_category(
-                    &service,
-                    &kind,
-                    &query,
-                    start,
-                    max_items,
-                )
-                .await;
-                let _ = sender.send(result);
+                tokio::spawn(async move {
+                    let result = browse::handle_search_category(
+                        &service,
+                        &kind,
+                        &query,
+                        start,
+                        max_items,
+                    )
+                    .await;
+                    let _ = sender.send(result);
+                });
             }
             IoCommand::Diagnosis(reply) => {
                 let _ = reply.send(diagnosis::gather(
@@ -899,6 +919,7 @@ mod io_command_tests {
 #[cfg(test)]
 mod zone_registry_harness_tests {
     use super::*;
+    use crate::player_state::Mode;
     use crate::player_state::{PlayerState, Playerid};
     use crate::remote::IoEvent;
     use crate::zone_registry::{ApplyOutcome, PlaybackSource, ZoneUpdate};
@@ -908,7 +929,7 @@ mod zone_registry_harness_tests {
     fn recv_state(rx: &mut broadcast::Receiver<IoEvent>) -> Option<PlayerState> {
         loop {
             match rx.try_recv() {
-                Ok(IoEvent::State(s)) => return Some(s),
+                Ok(IoEvent::State(s)) => return Some(s.state),
                 Ok(_) => continue,
                 Err(broadcast::error::TryRecvError::Empty) => return None,
                 Err(broadcast::error::TryRecvError::Lagged(_)) => continue,

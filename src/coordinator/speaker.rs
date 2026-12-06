@@ -311,13 +311,9 @@ fn remember_last_played(playerid: Playerid, status: &SpeakerStatus, kind: Speake
     let Some(item) = last_played_from(status, kind) else {
         return;
     };
-    let config = ZoneConfig::get();
-    let stored = config
-        .players
-        .iter()
-        .find(|p| p.player_id == playerid.0)
-        .and_then(|p| p.last_played.as_ref());
-    if stored == Some(&item) {
+    let unchanged = ZoneConfig::with_player(playerid.0, |p| p.last_played.as_ref() == Some(&item))
+        .unwrap_or(false);
+    if unchanged {
         return;
     }
     let result = ZoneConfig::update(|cfg| {
@@ -331,11 +327,7 @@ fn remember_last_played(playerid: Playerid, status: &SpeakerStatus, kind: Speake
 
 /// The zone's last played item, if its speaker (of this kind) can play it again.
 fn stored_last_played(playerid: Playerid, kind: SpeakerKind) -> Option<LastPlayed> {
-    ZoneConfig::get()
-        .players
-        .into_iter()
-        .find(|p| p.player_id == playerid.0)?
-        .last_played
+    ZoneConfig::with_player(playerid.0, |p| p.last_played.clone())?
         .filter(|last| last.speaker_kind == kind.as_str())
 }
 
@@ -460,17 +452,12 @@ pub(crate) fn run_speaker_transport(cmd: &IoCommand, playerid: Playerid, manager
     let fallback = zone_volume::get(playerid)
         .map(|v| v.level)
         .unwrap_or(zone_volume::DEFAULT_FALLBACK_LEVEL);
-    let mapping = ZoneConfig::get()
-        .players
-        .into_iter()
-        .find(|p| p.player_id == playerid.0);
-    let max_volume = mapping
-        .as_ref()
-        .and_then(|m| m.loxone_max_volume)
-        .unwrap_or(100)
-        .clamp(1, 100);
+    let (max_volume, last_played) =
+        ZoneConfig::with_player(playerid.0, |m| (m.loxone_max_volume, m.last_played.clone()))
+            .unwrap_or_default();
+    let max_volume = max_volume.unwrap_or(100).clamp(1, 100);
     let kind = manager.kind(playerid.0);
-    let last_played = mapping.as_ref().and_then(|m| m.last_played.as_ref());
+    let last_played = last_played.as_ref();
     let commands = plan_speaker_commands(
         cmd,
         kind,
@@ -479,10 +466,10 @@ pub(crate) fn run_speaker_transport(cmd: &IoCommand, playerid: Playerid, manager
         fallback,
         max_volume,
         |level| {
-            mapping
-                .as_ref()
-                .map(|m| zone_volume::clamp_volume_to_preset(level, m))
-                .unwrap_or(level)
+            ZoneConfig::with_player(playerid.0, |m| {
+                zone_volume::clamp_volume_to_preset(level, m)
+            })
+            .unwrap_or(level)
         },
     );
     if commands.is_empty() {

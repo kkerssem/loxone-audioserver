@@ -213,6 +213,7 @@ async fn run_serve_daemon(
     );
     miniserver::init_heartbeat();
     config::AudioserverConfigFile::init().context("load audioserver-config.json")?;
+    let config_flusher = config::AudioserverConfigFile::spawn_flusher();
     zone_volume::init();
     let hw_channels = coordinator::new_hw_channel_ids();
     let (from_all, _) = broadcast::channel(256);
@@ -272,6 +273,9 @@ async fn run_serve_daemon(
     miniserver.abort();
     remote.abort();
     speaker_discovery.abort();
+    config_flusher.abort();
+    // Changes made in the last seconds are still only in memory.
+    config::AudioserverConfigFile::flush();
     Ok(())
 }
 
