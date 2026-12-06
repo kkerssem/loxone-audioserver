@@ -383,7 +383,7 @@ impl SpeakerBackend for KefLegacy {
 
     async fn set_volume(&self, level: u8) -> Result<()> {
         // A level is always unmuted: Loxone shows a muted speaker as volume 0.
-        self.write_register(REG_VOLUME, level).await
+        self.write_register(REG_VOLUME, level.min(100)).await
     }
 
     async fn power(&self, on: bool) -> Result<()> {

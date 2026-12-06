@@ -121,7 +121,8 @@ tier_b = [
     "coordinator/speaker.rs",
     "coordinator/qobuz.rs",
     "upnp/stream.rs",
-    "speaker/stream800/",
+    "speaker/stream800/mod.rs",
+    "speaker/stream800/parse.rs",
     "speaker/beo.rs",
     "speaker/kef_legacy.rs",
 ]

@@ -202,15 +202,18 @@ impl ZoneRegistry {
                 level,
                 muted,
             } => {
-                // The caller persists the level (`zone_volume::set`) after this: the registry does
-                // no I/O. The shown volume is what `zone_volume::display_volume` would give.
+                // The caller has already saved the level (`zone_volume::set`): the registry does
+                // no I/O. The shown volume is what `zone_volume::display_volume` would give. A new
+                // entry starts from the stored volume, which is already this level, so it counts
+                // as changed.
                 let vol = if muted {
                     0.0
                 } else {
                     f32::from(level.min(100))
                 };
+                let existed = self.zones.contains_key(&player_id.0);
                 let entry = self.ensure_entry(player_id);
-                if (entry.state.volume - vol).abs() < f32::EPSILON {
+                if existed && (entry.state.volume - vol).abs() < f32::EPSILON {
                     return ApplyOutcome::Unchanged;
                 }
                 entry.state.volume = vol;

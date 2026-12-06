@@ -985,6 +985,7 @@ impl SpeakerBackend for Stream800 {
     }
 
     async fn set_volume(&self, level: u8) -> Result<()> {
+        let level = level.min(100);
         self.set_data(
             PATH_VOLUME,
             "value",
