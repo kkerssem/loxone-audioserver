@@ -30,7 +30,6 @@ pub(super) struct Api {
     pub(super) router: matchit::Router<Command>,
     pub(super) sender: mpsc::Sender<IoCommand>,
     pub(super) events: broadcast::Sender<IoEvent>,
-    pub(super) session_token: String,
     pub(super) async_outbound: mpsc::UnboundedSender<Message>,
     // user: Option<String>,
 }
@@ -101,8 +100,6 @@ pub(crate) struct BrowseResultItem {
 pub struct BrowseOpts {
     pub id: String,
     pub sender: oneshot::Sender<BrowseResult>,
-    #[allow(dead_code)]
-    pub session_token: String,
     pub start: usize,
 }
 
@@ -212,8 +209,6 @@ pub(crate) struct RoomFavsResult {
 #[derive(Clone, Debug)]
 pub enum IoEvent {
     HardwareState(HardwareState),
-    #[allow(dead_code)]
-    Seek(Playerid, i32),
     State(PlayerState),
     /// Loxone config handshake progress (setconfig → ready).
     ConfigUpdated(crate::loxone_config::LoxoneRuntimeState),
@@ -334,8 +329,6 @@ pub enum IoCommand {
 #[derive(Debug)]
 pub struct PlayOpts {
     pub id: String,
-    #[allow(dead_code)]
-    pub session_token: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -411,18 +404,8 @@ pub(in crate::remote) fn build_getqueue_response(
     )
 }
 
-fn infer_result_name(command: &str) -> String {
-    command
-        .split('/')
-        .filter(|s| !s.is_empty())
-        .rev()
-        .find(|s| s.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) && !s.contains(':'))
-        .unwrap_or("response")
-        .to_string()
-}
-
 fn empty_stub_response(command: &str) -> anyhow::Result<String> {
-    let name = infer_result_name(command);
+    let name = crate::zone_transport::infer_result_name(command);
     let payload = if name == "recent" {
         json!({ "ts": 0, "items": [] })
     } else {
@@ -480,7 +463,6 @@ fn retired_command_reply(
 impl Api {
     pub(super) fn new(
         app_config: AppConfig,
-        session_token: String,
         sender: mpsc::Sender<IoCommand>,
         events: broadcast::Sender<IoEvent>,
         async_outbound: mpsc::UnboundedSender<Message>,
@@ -490,7 +472,6 @@ impl Api {
             async_outbound,
             events,
             sender,
-            session_token,
             router: remote_command_router().clone(),
         }
     }
@@ -799,7 +780,7 @@ mod tests {
         let (events, _) = tokio::sync::broadcast::channel(8);
         let (outbound, _) = tokio::sync::mpsc::unbounded_channel();
         (
-            super::Api::new(app_config, "t".into(), sender, events, outbound),
+            super::Api::new(app_config, sender, events, outbound),
             receiver,
         )
     }

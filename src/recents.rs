@@ -231,10 +231,12 @@ mod tests {
 
     #[test]
     fn should_record_on_audiopath_change_only() {
-        let mut prior = PlayerState::default();
-        prior.audiopath = "qobuz:track:1".into();
-        prior.title = "A".into();
-        prior.mode = Mode::Play;
+        let prior = PlayerState {
+            audiopath: "qobuz:track:1".into(),
+            title: "A".into(),
+            mode: Mode::Play,
+            ..Default::default()
+        };
         let mut next = prior.clone();
         next.audiopath = "qobuz:track:2".into();
         assert!(should_record_recent(&prior, &next));

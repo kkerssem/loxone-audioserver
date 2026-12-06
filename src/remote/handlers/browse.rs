@@ -348,10 +348,7 @@ impl Api {
             }
             return build_wire_result_response(result_name, json!([]), Some(command), &[]);
         };
-        let opts = PlayOpts {
-            id,
-            session_token: self.session_token.clone(),
-        };
+        let opts = PlayOpts { id };
         self.sender
             .send(IoCommand::Play(playerid, Some(opts)))
             .await?;

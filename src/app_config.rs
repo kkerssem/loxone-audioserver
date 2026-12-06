@@ -79,35 +79,6 @@ impl AppConfig {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cover_proxy_base_uses_public_host() {
-        with_test_keys(|| {
-            let cfg = AppConfig::new(
-                "504F94FF1BB3".into(),
-                None,
-                None,
-                Some("192.168.1.10".into()),
-            )
-            .unwrap();
-            assert_eq!(cfg.cover_proxy_base(), "http://192.168.1.10:7091");
-        });
-    }
-
-    #[test]
-    fn new_sets_firmware_and_api_defaults() {
-        with_test_keys(|| {
-            let cfg = AppConfig::new("abc123".into(), None, None, None).unwrap();
-            assert_eq!(cfg.version, DEFAULT_FIRMWARE);
-            assert_eq!(cfg.api_version, DEFAULT_API_VERSION);
-            assert_eq!(cfg.remote_session_token, DEFAULT_REMOTE_SESSION_TOKEN);
-        });
-    }
-}
-
 pub fn load_keys() -> anyhow::Result<(RsaPrivateKey, RsaPublicKey)> {
     let path = private_key_path();
     let private_key = match RsaPrivateKey::read_pkcs8_pem_file(&path) {
@@ -169,4 +140,33 @@ pub fn with_test_keys<R>(f: impl FnOnce() -> R) -> R {
         .expect("private key test path lock") = None;
     let _ = std::fs::remove_dir_all(&dir);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_proxy_base_uses_public_host() {
+        with_test_keys(|| {
+            let cfg = AppConfig::new(
+                "504F94FF1BB3".into(),
+                None,
+                None,
+                Some("192.168.1.10".into()),
+            )
+            .unwrap();
+            assert_eq!(cfg.cover_proxy_base(), "http://192.168.1.10:7091");
+        });
+    }
+
+    #[test]
+    fn new_sets_firmware_and_api_defaults() {
+        with_test_keys(|| {
+            let cfg = AppConfig::new("abc123".into(), None, None, None).unwrap();
+            assert_eq!(cfg.version, DEFAULT_FIRMWARE);
+            assert_eq!(cfg.api_version, DEFAULT_API_VERSION);
+            assert_eq!(cfg.remote_session_token, DEFAULT_REMOTE_SESSION_TOKEN);
+        });
+    }
 }

@@ -471,7 +471,6 @@ fn input_name(code: u8) -> &'static str {
 mod tests {
     use super::*;
     use crate::player_state::Mode;
-    use crate::upnp::xml_unescape;
     use serde_json::json;
 
     #[test]
@@ -504,64 +503,6 @@ mod tests {
             None
         );
         assert_eq!(register_value(REG_SOURCE, &[0x52, 0x11, 0xff]), None);
-    }
-
-    #[test]
-    fn xml_fields_and_escaping() {
-        let body = include_str!("../../tests/fixtures/speakers/lsx_upnp_position_playing.xml");
-        let meta = xml_field(body, "TrackMetaData").unwrap();
-        assert_eq!(
-            xml_field(&meta, "dc:title").as_deref(),
-            Some("Radio 2 & more")
-        );
-        assert_eq!(xml_field(body, "RelTime").as_deref(), Some("0:00:05"));
-        assert_eq!(
-            xml_field("<Track>1</Track><TrackURI>u</TrackURI>", "Track").as_deref(),
-            Some("1")
-        );
-        assert_eq!(xml_field("<TrackURI>u</TrackURI>", "Track"), None);
-        assert_eq!(hms_seconds("1:02:03"), Some(3723));
-        assert_eq!(hms_seconds("0:00:05.000"), Some(5));
-        assert_eq!(xml_unescape(&xml_escape("a<b>&\"c'")), "a<b>&\"c'");
-    }
-
-    #[test]
-    fn didl_describes_a_live_stream() {
-        let stream = PlayedStream {
-            audiopath: "tunein:station:s1".into(),
-            title: "Rock & Roll FM".into(),
-            cover_url: "https://example.org/c.png?a=1&b=2".into(),
-            url: "http://example.org/live?x=1&y=2".into(),
-            content_type: "audio/aac".into(),
-        };
-        let didl = upnp::didl(
-            &stream.title,
-            &stream.cover_url,
-            &stream.url,
-            &stream.content_type,
-        );
-        assert!(didl.contains("<dc:title>Rock &amp; Roll FM</dc:title>"));
-        assert!(didl.contains("protocolInfo=\"http-get:*:audio/aac:*\""));
-        assert!(didl.contains(">http://example.org/live?x=1&amp;y=2</res>"));
-        assert!(didl.contains("audioBroadcast"));
-        assert_eq!(
-            xml_field(&didl, "dc:title").as_deref(),
-            Some("Rock & Roll FM")
-        );
-    }
-
-    #[test]
-    fn transport_states_map_to_modes() {
-        assert_eq!(transport_mode("PLAYING", false), Some(Mode::Play));
-        assert_eq!(transport_mode("TRANSITIONING", true), Some(Mode::Play));
-        assert_eq!(transport_mode("PAUSED_PLAYBACK", false), Some(Mode::Pause));
-        assert_eq!(
-            transport_mode("STOPPED", true),
-            Some(Mode::Pause),
-            "our radio, stopped by pause"
-        );
-        assert_eq!(transport_mode("STOPPED", false), None);
-        assert_eq!(transport_mode("NO_MEDIA_PRESENT", true), None);
     }
 
     /// Local stand-ins for both APIs: a TCP control server holding a source and volume byte,

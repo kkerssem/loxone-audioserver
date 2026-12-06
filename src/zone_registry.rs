@@ -39,7 +39,6 @@ pub enum ZoneUpdate {
         /// When set, updates ownership (e.g. periodic speaker publish).
         source: Option<PlaybackSource>,
     },
-    #[allow(dead_code)]
     SetVolume {
         player_id: Playerid,
         level: u8,
@@ -50,9 +49,6 @@ pub enum ZoneUpdate {
         /// When true, bypass Cast session-end grace (disconnect / dead Cast client).
         force: bool,
     },
-    /// Drop fan-out dedup keys so the next [`SetPlayerState`] reaches WebSocket clients.
-    #[allow(dead_code)]
-    ClearFanoutDedup { player_ids: Vec<usize> },
 }
 
 #[derive(Clone, Debug)]
@@ -102,7 +98,7 @@ impl ZoneRegistry {
             .unwrap_or(PlaybackSource::Idle)
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn revision(&self, player_id: Playerid) -> u64 {
         self.zones
             .get(&player_id.0)
@@ -117,7 +113,7 @@ impl ZoneRegistry {
             .unwrap_or_else(|| idle_shell(player_id))
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn snapshots(&self, player_ids: &[Playerid]) -> Vec<PlayerState> {
         player_ids.iter().map(|&id| self.snapshot(id)).collect()
     }
@@ -127,6 +123,7 @@ impl ZoneRegistry {
     }
 
     /// Allow the next publish for these zones to fan out even when metadata matches prior dedup.
+    #[cfg(test)]
     pub fn clear_fanout_dedup(&mut self, player_ids: &[usize]) {
         for &id in player_ids {
             self.dedup.remove(&id);
@@ -244,19 +241,11 @@ impl ZoneRegistry {
                 entry.revision += 1;
                 ApplyOutcome::Changed
             }
-            ZoneUpdate::ClearFanoutDedup { player_ids } => {
-                self.clear_fanout_dedup(player_ids.as_slice());
-                ApplyOutcome::Unchanged
-            }
         }
     }
 
     /// Apply update; returns wire state to fan-out when publish rules allow.
     pub fn apply_for_publish(&mut self, update: ZoneUpdate) -> (ApplyOutcome, Option<PlayerState>) {
-        if matches!(update, ZoneUpdate::ClearFanoutDedup { .. }) {
-            let outcome = self.apply(update);
-            return (outcome, None);
-        }
         let player_id = player_id_from_update(&update);
         let prior = self.snapshot(player_id);
         let outcome = self.apply(update);
@@ -372,7 +361,6 @@ fn player_id_from_update(update: &ZoneUpdate) -> Playerid {
         | ZoneUpdate::SetPlayerState { player_id, .. }
         | ZoneUpdate::SetVolume { player_id, .. }
         | ZoneUpdate::Clear { player_id, .. } => *player_id,
-        ZoneUpdate::ClearFanoutDedup { .. } => Playerid(0),
     }
 }
 
@@ -609,9 +597,7 @@ mod tests {
             suppressed.is_none(),
             "dedup suppresses position-only update with same metadata key"
         );
-        reg.apply(ZoneUpdate::ClearFanoutDedup {
-            player_ids: vec![3],
-        });
+        reg.clear_fanout_dedup(&[3]);
         state.time = 60;
         let (_, republished) = reg.apply_for_publish(ZoneUpdate::SetPlayerState {
             player_id: Playerid(3),

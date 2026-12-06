@@ -12,11 +12,7 @@ use tracing::debug;
 use super::{apply_cover_proxy, cast};
 use crate::radio;
 
-pub(crate) fn seed_registry_from_status(
-    registry: &mut ZoneRegistry,
-    _player_id: Playerid,
-    state: &PlayerState,
-) {
+pub(crate) fn seed_registry_from_status(registry: &mut ZoneRegistry, state: &PlayerState) {
     let source = if radio::is_radio_audiopath(&state.audiopath) {
         PlaybackSource::CastRadio {
             station_id: state.audiopath.clone(),
@@ -64,7 +60,7 @@ pub(crate) async fn all_player_states(
                 cast_manager,
             )
             .await;
-            seed_registry_from_status(registry, playerid, &state);
+            seed_registry_from_status(registry, &state);
         } else {
             apply_cover_proxy(&mut state, Some(cover_proxy_base));
         }
@@ -129,7 +125,7 @@ mod tests {
             audiopath: "airplay".into(),
             ..Default::default()
         };
-        seed_registry_from_status(&mut registry, Playerid(1), &state);
+        seed_registry_from_status(&mut registry, &state);
         assert_eq!(registry.snapshot(Playerid(1)).title, "Song");
     }
 
@@ -143,7 +139,7 @@ mod tests {
             audiopath: "tunein:station:9".into(),
             ..Default::default()
         };
-        seed_registry_from_status(&mut registry, Playerid(3), &state);
+        seed_registry_from_status(&mut registry, &state);
         assert!(registry.is_cast_owned(Playerid(3)));
     }
 }

@@ -32,13 +32,11 @@ fn map_service_info(info: &ResolvedService) -> Option<CastDeviceInfo> {
             .to_string()
     });
     let device_id = resolved_property_str(info, "id").unwrap_or_default();
-    let model = resolved_property_str(info, "md");
     Some(CastDeviceInfo {
         host,
         port: info.get_port(),
         friendly_name,
         device_id,
-        model,
     })
 }
 

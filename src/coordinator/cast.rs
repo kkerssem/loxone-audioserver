@@ -139,14 +139,14 @@ pub(crate) async fn handle_cast_remote_update(
             level,
             muted,
         } => {
-            if cast_manager.is_stale_volume_echo(player_id, level, muted) {
+            if cast_manager.is_stale_volume_echo(player_id, level) {
                 debug!(player_id, level, muted, "ignored stale cast volume echo");
                 return;
             }
             if !cast_manager.apply_remote_volume(player_id, level, muted) {
                 return;
             }
-            cast_manager.confirm_volume_echo(player_id, level, muted);
+            cast_manager.confirm_volume_echo(player_id, level);
             if let Err(e) = zone_volume::set(Playerid(player_id), level, muted) {
                 warn!(player_id, error = %e, "failed to persist cast remote volume");
             }

@@ -33,7 +33,7 @@ pub async fn connect_zone_cast(
         }
         forget_known_cast_devices();
     }
-    let device = resolve_cast_device(player_id, &[], discovery).await?;
+    let device = resolve_cast_device(player_id, discovery).await?;
     let (host, port) = device.control_addr();
     let client = connect_cast(&host, port).await?;
     Ok((device, client))

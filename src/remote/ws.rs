@@ -63,7 +63,6 @@ async fn serve(
 
     let app = Router::new()
         .route("/", any(ws_handler))
-        .route("/api/image/{image_key}", get(image_handler))
         .route("/cors-proxy", get(cors_proxy_handler))
         .route(STREAM_RELAY_PATH, get(stream_relay_handler))
         .route(
@@ -467,54 +466,6 @@ fn radio_cover_error(status: StatusCode, error: CustomRadioError, error_info: &s
         .into_response()
 }
 
-#[axum::debug_handler]
-async fn image_handler(
-    Path(image_key): Path<String>,
-    State(app_state): State<AppState>,
-) -> Response {
-    /*
-     * http://IP:PORT/api/image/image_key?scale=XXX&width=XXX&height=XXX&format=XXX</tt>
-     *
-     * The rules for parameter types and optional/required follow the same as for the options parameter.
-     *
-     * @param {string} image_key - the key, as given by another api
-     * @param {('fit'|'fill'|'stretch')} scale - If this is not set, the image will be returned at original size. Warning: that could be very large!
-     * @param {number} width - The image width to be returned. Required if the scale property is set
-     * @param {number} height - The image height to be returned. Required if the scale property is set
-     * @param {('image/jpeg'|'image/png')} format - If you don't specify, Roon will choose for you.
-     *
-     * Take the original url and serve it using the cors-proxy. This prevents cors issues.
-     * Also, airplay image names dont change, so Loxone clients think its the same image and never reload the image.
-     * We are using a unique querystring (cacheBusting), to make sure the image is updated every time the track changes.
-     * coverurl: `http://${config.audioserver?.ip}:7091/cors-proxy?url=${encodeURIComponent(data.trackImage?.[0]?.url || '')}&id=${encodeURIComponent(data.album || 'x')}`
-     */
-    debug!(
-        port = 7091,
-        api = "remote",
-        image_key,
-        "cover image request"
-    );
-
-    let url = format!(
-        "http://192.168.70.22:9330/api/image/{}?scale=fit&width=400&height=400",
-        image_key
-    );
-    let reqwest_response = match app_state.client.get(url).send().await {
-        Ok(response) => response,
-        Err(error) => {
-            error!(error = %error, image_key, "cover image request failed");
-            return (StatusCode::BAD_REQUEST, Body::empty()).into_response();
-        }
-    };
-
-    let mut response_builder = Response::builder().status(reqwest_response.status());
-    *response_builder.headers_mut().unwrap() = reqwest_response.headers().clone();
-    response_builder
-        .body(Body::from_stream(reqwest_response.bytes_stream()))
-        // This unwrap is fine because the body is empty here
-        .unwrap()
-}
-
 /// Push live zone state immediately after 7091 connect (authoritative registry via Status).
 async fn push_initial_audio_events(
     socket: &mut WebSocket,
@@ -575,7 +526,6 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
     let (async_outbound, mut async_outbound_rx) = mpsc::unbounded_channel();
     let api = Api::new(
         app_config.clone(),
-        session_token.clone(),
         app_state.from_api,
         app_state.from_roon.clone(),
         async_outbound,
@@ -650,15 +600,6 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
             result = receiver.recv() => {
                 match result {
                     Ok(io_event) => match io_event {
-                        IoEvent::Seek(playerid, seconds) => {
-                            let broadcast = serde_json::to_string(&json!({
-                                "audio_event": [{"playerid": playerid, "time": seconds}],
-                            })).unwrap();
-                            if socket.send(Message::from(broadcast)).await.is_err() {
-                                info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
-                                return;
-                            }
-                        },
                         IoEvent::State(state) => {
                             let broadcast = serde_json::to_string(&json!({
                                 "audio_event": [state.clone()],

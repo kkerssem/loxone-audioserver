@@ -141,7 +141,7 @@ pub async fn run(
                         &cast_manager,
                     )
                     .await;
-                    status::seed_registry_from_status(&mut registry, playerid, &state);
+                    status::seed_registry_from_status(&mut registry, &state);
                 } else {
                     apply_cover_proxy(&mut state, Some(cover_proxy_base.as_str()));
                 }
@@ -600,7 +600,6 @@ mod io_command_tests {
             id: "0".into(),
             start: 0,
             sender: reply_tx,
-            session_token: String::new(),
         }))
         .await
         .unwrap();

@@ -84,7 +84,7 @@ LWSS V 17.1.05.05 | ~API:1.6~ | Session-Token: 8WahwAfU...
 
 ### Result naming
 
-Last path segment → `*_result`, except dynamic segments (e.g. `position/{n}` → `position_result`). Implemented via `infer_result_name` / `build_response` in [`remote/mod.rs`](../src/remote/mod.rs).
+Last path segment → `*_result`, except dynamic segments (e.g. `position/{n}` → `position_result`). Implemented via `infer_result_name` in [`zone_transport.rs`](../src/zone_transport.rs) and `build_wire_result_response` in [`wire_response.rs`](../src/wire_response.rs).
 
 ### Album art (`coverurl`) and `/cors-proxy`
 
@@ -310,7 +310,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 }
 ```
 
-**Spotify broadcast** (reference [lox-audioserver `notifier.ts`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/adapters/loxone/ws/notifier.ts); golden fixture `tests/fixtures/globalsearch_spotify_qobuz_beatles.json` (removed)):
+**Spotify broadcast** (reference [lox-audioserver `notifier.ts`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/adapters/loxone/ws/notifier.ts)):
 
 ```json
 {
@@ -353,7 +353,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 | `shows` / `episodes` | Required when describe advertises them; Qobuz bridge returns empty categories |
 | `topresults` | First hit per type (`tracks`, `albums`, `artists`, `playlists` arrays — not `.items`) |
 | Search item `name` | Plain title (not `"Title — Artist (Album)"` composite used in browse) |
-| Category `link` | `audio/cfg/search/spotify/{user}/{type}/{query}/0/50` for “Show more” — returns `search_reply_result` (V2 `SearchScheme`) via `search_category_browse` (removed); rows use `spotify:album:` / `spotify:track:` audiopaths |
+| Category `link` | `audio/cfg/search/spotify/{user}/{type}/{query}/0/50` for “Show more” — returns `search_reply_result` (V2 `SearchScheme`); rows use `spotify:album:` / `spotify:track:` audiopaths |
 | Search item `contentType` / `mediaType` | Match service browse (`Service`/`service` for tracks/albums/artists; `Playlists`/`playlist` for playlists) |
 
 | Implementation | Behavior |
@@ -409,7 +409,7 @@ Alternate routes (registered, same handler as `getservicefolder`):
 
 #### Server requirements (this repo)
 
-Implemented in `src/qconnect/browse.rs` (removed) and [`src/remote/mod.rs`](../src/remote/mod.rs):
+Implemented in [`src/qobuz.rs`](../src/qobuz.rs) and [`src/remote/mod.rs`](../src/remote/mod.rs):
 
 | Requirement | Why |
 |-------------|-----|
@@ -448,7 +448,7 @@ Implemented in `src/qconnect/browse.rs` (removed) and [`src/remote/mod.rs`](../s
 | `getservicefolder` arrives but 404 / empty `items` | Wrong `folderId` or Qobuz not logged in — separate from UI binding. |
 | Wrong account segment (`…/spotify/email@…/…` vs `…/spotify/qobuz/…`) | `getservices.user` not aligned with virtual account id; use `qobuz`, not email, for `user`/`uid`. |
 
-Golden fixture: `tests/fixtures/globalsearch_spotify_qobuz_beatles.json` (removed). Implementation reference: `GlobalSearchExt`, `ServiceLoader`, `getCellConfigWithServiceItem` in `scripts6.js` (UI bundle, read-only in this repo).
+Implementation reference: `GlobalSearchExt`, `ServiceLoader`, `getCellConfigWithServiceItem` in `scripts6.js` (UI bundle, read-only in this repo).
 
 ---
 
@@ -1077,22 +1077,18 @@ From [`remote/mod.rs`](../src/remote/mod.rs):
 | `cmd`, `user`, `uid`, `fake`, `provider` | optional | **Global search / service account** — must be present on browsable hits so `ServiceLoader` can open folders (see [Global search drill-down](#global-search-drill-down-opening-albums--artists--playlists)) |
 | `service` | optional | Nested duplicate of the `getservices` stub |
 
-**Qobuz browse ids** (opaque; used in `id` fields and play commands — see `src/qconnect/browse.rs` (removed)):
+**Qobuz browse ids** (opaque; used in `id` fields and play commands — see [`src/qobuz.rs`](../src/qobuz.rs)). Browsing reads the speaker's own Qobuz tree (`getRows qobuz:`, or airable on a KEF); Loxone ids cannot contain `/`, so speaker paths map to ids:
 
-| Id | Meaning |
-|----|---------|
-| `start` (aliases `spotify`, `qobuz`, …) | Empty service root — Your Library shortcuts only; no duplicate browse rows |
-| `0` | Top **Playlists** carousel — Qobuz curated discover playlists (`get_discover_playlists`) |
-| `1` | New releases |
-| `2` | Genres |
-| `3`, `playlists`, `qobuz:playlists` | **Your Library** — user account playlists (`get_user_playlists`); id `3` with `max≤20` at `start=0` is suppressed (home carousel prefetch only) |
-| `qobuz:discover` | Curated discover playlists + new releases |
-| `qobuz:favorites` | Favorites (stub) |
-| `qobuz:album:{id}` | Album drill-down (tracks, `type: 2`) |
-| `qobuz:playlist:{id}` | Playlist drill-down |
-| `qobuz:track:{id}` | Playable track |
+| Id | Speaker path |
+|----|--------------|
+| `start` (aliases `spotify`, `qobuz`, …) | Service root (`qobuz:`) |
+| `qobuz:album:{id}` | `qobuz:/album?id={id}` — album, plays as a whole |
+| `qobuz:playlist:{id}` | `qobuz:/playlist?id={id}` — playlist, plays as a whole |
+| `qobuz:artist:{id}` | `qobuz:/artist?id={id}` |
+| `qobuz:track:{id}` | `qobuz:/track?id={id}` — playable track |
+| `qobuz:folder:{base64url}` | Any other container, its path base64url-encoded |
 
-Playback: `library/play/{id}`, `serviceplay/…`, or `playlist/play/qobuz:track:{id}` resolve to Qobuz track IDs and load via Connect `CtrlSrvrQueueLoadTracks` (with `shuffle_mode` / `shuffle_pivot_index` when applicable). See [Shuffle via `/noshuffle`](#shuffle-via-noshuffle).
+Playback goes through the zone's speaker: `play` with the item's `mediaRoles` ([docs/speakers/streamunlimited.md](speakers/streamunlimited.md)).
 
 ---
 
