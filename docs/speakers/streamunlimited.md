@@ -103,7 +103,8 @@ On a Naim, the radio station a stop cleared stays visible in [`/nowplaying`](nai
 | `{"control":"stop"}` | Stops. On live radio this clears the player data | Verified |
 | `{"control":"seekTime","time":<ms>}` | Seek within the track; only when `controls.seekTime` is true | Verified (Mu-so, Qobuz Connect) |
 | `{"control":"play","mediaRoles":<mediaRoles>}` | Starts that stream or item (see next section) | Verified |
-| `{"control":"next_"}`, `{"control":"previous"}` | Answer 200 but **did nothing** on a Qobuz album started from `getRows`. On a Naim, use [`/nowplaying?cmd=next`](naim.md#nowplaying) | Verified (no effect, Mu-so) |
+| `{"control":"next_"}`, `{"control":"previous"}` | The names `controls` lists. On a Mu-so they answer 200 but **did nothing** on a Qobuz album started from `getRows`, so a Naim uses [`/nowplaying?cmd=next`](naim.md#nowplaying). On a KEF LS60 `next_` answers **HTTP 500 and stops** a Qobuz playlist, clearing the player | Verified (Mu-so 2026-11-18, LS60 2026-12-06) |
+| `{"control":"next"}`, `{"control":"previous"}` | KEF: next / previous track of a Qobuz playlist. `previous` first restarts the track; sent again within a second or two, it goes back a track | Verified (LS60, 2026-12-06) |
 | `{"control":"seekTrack", …}` | Listed in `controls`, but `trackNumber`, `index` and `track` parameters did nothing; the right form is unknown | Tried, unknown |
 
 Reported by others: port-80 `play`, `next_` and `previous` end a Spotify Connect session, so Naim transport is better sent to port 15081.

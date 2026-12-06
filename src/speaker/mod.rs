@@ -64,9 +64,10 @@ impl SpeakerKind {
         matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
-    /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`).
+    /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`, KEF
+    /// `player:player/control` `next` / `previous`).
     pub fn can_skip(self) -> bool {
-        matches!(self, Self::NaimStream800)
+        matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
     pub fn as_str(self) -> &'static str {

@@ -940,7 +940,7 @@ Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2n
 | `audio/cfg/globalsearch/spotify@qobuz:{kind#n,…}/{query}` | Broadcast `globalsearch_result` (`type:"spotify"`): `tracks`/`albums`/`artists`/`playlists` with `count`, `totalitems` and `link` `audio/cfg/search/spotify/qobuz/{kind}/{query}/0/50`; empty `shows`/`episodes`; `topresults`; `user:"qobuz"`; hits other than tracks are type 12 with `cmd`/`user`/`uid`/`fake`/`provider` and a nested `service` |
 | `audio/cfg/search/spotify/qobuz/{kind}/{query}/{start}/{max}` | `search_reply_result: [{"results":[{"where":"spotify","user":"qobuz","tag":kind,"totalitems","items"}]}]`; item ids use the `spotify:` prefix |
 | `audio/{id}/roomfav/play/{fav}` | A favorite with a `qobuz:` / `spotify:` item audiopath plays like `serviceplay`; its title and cover are sent along for a track |
-| `audio/{id}/queueplus`, `queueminus` (skip buttons) | Naim `/nowplaying?cmd=next\|prev` while a track list plays; nothing on other speakers |
+| `audio/{id}/queueplus`, `queueminus` (skip buttons) | Naim `/nowplaying?cmd=next\|prev`, KEF W2 `next` / `previous` while a track list plays; nothing on other speakers |
 
 **Folder ids.** The root (`start`, `noUser`, …) answers empty: the App builds the Spotify start page from fixed ids.
 
@@ -1033,7 +1033,7 @@ Playlist CRUD, local library scan/rescan, network storage mutations, roomfav mut
 
 Shared by `audio_event`, `status_result`, and `getplayersdetails_result`. Source: [`src/player_state.rs`](../src/player_state.rs). Full field table: [miniserver-protocol.md § PlayerState](miniserver-protocol.md#playerstate-fields-shared).
 
-**Skip / prev buttons:** The newer Loxone app can hide both skip buttons when `PlayerState` includes a `pbr` (playback-control bitmask). This audioserver does **not** emit `pbr`; buttons stay enabled and invalid `queueplus` calls fail on the server. Details: [miniserver-protocol.md § Skip / prev button visibility](miniserver-protocol.md#skip--prev-button-visibility-pbr).
+**Skip / prev buttons:** The newer Loxone app can hide both skip buttons when `PlayerState` includes a `pbr` (playback-control bitmask). This audioserver does **not** emit `pbr`. The app also hides them for `audiotype` 1 (radio), so a track on a speaker that skips (Naim, KEF W2) is sent as `audiotype` 2 (playlist); live radio and speakers without skip keep 1. Details: [miniserver-protocol.md § Skip / prev button visibility](miniserver-protocol.md#skip--prev-button-visibility-pbr).
 
 **7091 connect:** queries coordinator `Status` per configured zone; on success sends live Qobuz/metadata or **Cast radio** state, otherwise `connected_idle_state` (typically **without** `players`, `syncedzones`, or `mastervolume`). **7095** connect uses the same live query with `miniserver_idle_state` fallback — see [traffic-paths.md](traffic-paths.md).
 

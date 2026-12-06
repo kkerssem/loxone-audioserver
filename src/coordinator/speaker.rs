@@ -231,7 +231,8 @@ pub(crate) fn publish_speaker_status(
             }
         }
     }
-    let mut state = status_to_player_state(playerid, status);
+    let mut state =
+        status_to_player_state(playerid, status, kind.is_some_and(SpeakerKind::can_skip));
     if let Some(kind) = kind {
         remember_last_played(playerid, status, kind);
         if status.power == SpeakerPower::Standby {
@@ -827,7 +828,11 @@ mod tests {
         };
         assert!(plan(IoCommand::QueuePlus(Playerid(1)), Some(idle)).is_empty());
         assert!(plan(IoCommand::QueuePlus(Playerid(1)), None).is_empty());
-        for kind in [SpeakerKind::KefStream800, SpeakerKind::Beo] {
+        for (kind, skips) in [
+            (SpeakerKind::KefStream800, true),
+            (SpeakerKind::Beo, false),
+            (SpeakerKind::KefLegacy, false),
+        ] {
             let planned = plan_speaker_commands(
                 &IoCommand::QueuePlus(Playerid(1)),
                 Some(kind),
@@ -837,7 +842,7 @@ mod tests {
                 80,
                 |v| v,
             );
-            assert!(planned.is_empty(), "{kind:?} has no skip");
+            assert_eq!(!planned.is_empty(), skips, "{kind:?}");
         }
     }
 

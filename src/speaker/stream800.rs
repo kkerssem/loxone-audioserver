@@ -1198,10 +1198,18 @@ impl SpeakerBackend for Stream800 {
     }
 
     /// Naim: `/nowplaying?cmd=next|prev` (port 80 `next_` / `previous` answer but do nothing on
-    /// a Qobuz album, Mu-so 2026-11-18). Not checked on KEF yet.
+    /// a Qobuz album, Mu-so 2026-11-18). KEF: port 80 `next` / `previous`; its `controls` list
+    /// `next_`, but that answers HTTP 500 and stops the playlist (LS60, 2026-12-06).
     async fn skip(&self, forward: bool) -> Result<()> {
         if self.vendor != Vendor::Naim {
-            bail!("skip not supported on KEF yet");
+            let control = if forward { "next" } else { "previous" };
+            return self
+                .set_data(
+                    PATH_PLAYER_CONTROL,
+                    "activate",
+                    json!({ "control": control }),
+                )
+                .await;
         }
         let url = format!("{}/nowplaying", self.naim_base);
         let cmd = if forward { "next" } else { "prev" };
@@ -2177,7 +2185,12 @@ mod tests {
             assert_eq!(writes[2], json!({"naim_cmd": "prev"}));
 
             let kef = Stream800::new(&addr, Vendor::Kef);
-            assert!(kef.skip(true).await.is_err(), "not checked on KEF yet");
+            kef.skip(true).await.unwrap();
+            kef.skip(false).await.unwrap();
+            let writes = fake.writes.lock().unwrap().clone();
+            assert_eq!(writes[3]["path"], json!(PATH_PLAYER_CONTROL));
+            assert_eq!(writes[3]["value"], json!({"control": "next"}));
+            assert_eq!(writes[4]["value"], json!({"control": "previous"}));
         }
 
         #[tokio::test]
