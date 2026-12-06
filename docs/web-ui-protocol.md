@@ -289,7 +289,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | `spotify@qobuz: ["track", "album", "artist", "playlist"]` unless Qobuz is switched off on the admin page; `tunein: ["station", "custom"]` (`["custom"]` while TuneIn is off) |
+| **Current** | `spotify: ["track", "album", "artist", "playlist"]` unless Qobuz is switched off on the admin page (listed as `spotify`, as the reference does: the App searches only providers it knows and adds the account itself, `spotify@qobuz:…`); `tunein: ["station", "custom"]` (`["custom"]` while TuneIn is off) |
 | **Reference** | `contentManager.globalSearchDescribe` |
 | **UI scripts** | **Confirmed** — `audio/cfg/globalsearch/describe` and `audio/cfg/globalsearch/` prefix |
 
@@ -301,7 +301,8 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 |--|--|
 | **Purpose** | Global search across configured providers |
 | **Example** | `audio/cfg/globalsearch/spotify@qobuz:track#5,album#5,artist#5,playlist#5,episode#5,show#5/beatles` |
-| **Flow** | Immediate ack with `unique`, then async broadcast with full results (same `unique`, top-level `type`) |
+| **Several providers** | The App (`GlobalSearchExt._getAvailableSources`) asks every provider from `describe` in one command, joined by `\|`: `spotify@qobuz:track#5,…\|tunein:station#5,custom#5/{query}` |
+| **Flow** | Immediate ack with `unique`, then one async broadcast per provider with its results (same `unique`, top-level `type`) |
 
 **Immediate response**
 
@@ -360,7 +361,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | `spotify@qobuz` specs search through the speaker that browses Qobuz ([Qobuz through the speaker](#qobuz-through-the-speaker)); `tunein` specs search TuneIn and custom stations; broadcast shape matches reference |
+| **Current** | The spec is split at `\|` and each provider answered on its own. `spotify@qobuz` specs search through the speaker that browses Qobuz ([Qobuz through the speaker](#qobuz-through-the-speaker)); `tunein` specs search TuneIn and custom stations; broadcast shape matches reference |
 | **Reference** | `contentManager.globalSearch` + `notifyGlobalSearchResult` |
 | **UI scripts** | **Confirmed** — `GlobalSearchExt` reads `globalsearch_result.result` when `type === "spotify"` |
 
@@ -892,7 +893,7 @@ Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2n
 | `audio/cfg/getservices` | Virtual account `{"cmd":"spotify","id":"qobuz","user":"qobuz","uid":"spotify/qobuz","provider":"qobuz","fake":true,…}` while such a speaker is bound |
 | `audio/cfg/getservicefolder/spotify/qobuz/{folder}/{start}/{max}` (and the shorter forms, `searchdetails`) | One page of the speaker's tree (below) |
 | `audio/{id}/serviceplay/…`, `audio/{id}/playurl/…`, `audio/{id}/library/play/{id}[…]` | `IoCommand::PlayServiceItem` on the zone's own speaker (must be one that plays Qobuz) |
-| `audio/cfg/globalsearch/describe` | Adds `"spotify@qobuz": ["track","album","artist","playlist"]` |
+| `audio/cfg/globalsearch/describe` | Adds `"spotify": ["track","album","artist","playlist"]` |
 | `audio/cfg/globalsearch/spotify@qobuz:{kind#n,…}/{query}` | Broadcast `globalsearch_result` (`type:"spotify"`): `tracks`/`albums`/`artists`/`playlists` with `count`, `totalitems` and `link` `audio/cfg/search/spotify/qobuz/{kind}/{query}/0/50`; empty `shows`/`episodes`; `topresults`; `user:"qobuz"`; hits other than tracks are type 12 with `cmd`/`user`/`uid`/`fake`/`provider` and a nested `service` |
 | `audio/cfg/search/spotify/qobuz/{kind}/{query}/{start}/{max}` | `search_reply_result: [{"results":[{"where":"spotify","user":"qobuz","tag":kind,"totalitems","items"}]}]`; item ids use the `spotify:` prefix |
 | `audio/{id}/roomfav/play/{fav}` | A favorite with a `qobuz:` / `spotify:` item audiopath plays like `serviceplay`; its title and cover are sent along for a track |
