@@ -128,12 +128,16 @@ async fn ws_handler(
 }
 
 /// The `Origin` of an upgrade a web page made: only the Miniserver talks to 7095, and it sends
-/// no origin (or, at most, its own LAN address), while a page on the internet has a name or a
+/// an empty origin (or none, or at most its own LAN address), while a page on the internet has a name or a
 /// public address (and one that rebinds its name to this address keeps the name). Without
 /// this check any page in a LAN browser could rewrite or clear the Loxone config with
 /// `setconfig`.
 fn refused_origin(headers: &HeaderMap) -> Option<String> {
-    let origin = headers.get(header::ORIGIN)?.to_str().unwrap_or("?");
+    let origin = headers.get(header::ORIGIN)?.to_str().unwrap_or("?").trim();
+    // The Miniserver sends an empty `Origin`; a browser always sends a URL or `null`.
+    if origin.is_empty() {
+        return None;
+    }
     (!crate::net_util::is_lan_ip_host(origin)).then(|| origin.to_string())
 }
 
@@ -352,6 +356,11 @@ mod tests {
     #[test]
     fn web_page_origins_are_refused() {
         assert_eq!(refused_origin(&HeaderMap::new()), None, "the Miniserver");
+        assert_eq!(
+            refused_origin(&with_origin("")),
+            None,
+            "the Miniserver sends an empty Origin"
+        );
         assert_eq!(refused_origin(&with_origin("http://192.168.1.77")), None);
         assert!(
             refused_origin(&with_origin("http://203.0.113.5")).is_some(),

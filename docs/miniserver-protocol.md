@@ -29,7 +29,7 @@ Each **command** section uses the same layout:
 | Port | **7095** TCP (`0.0.0.0:7095` in `miniserver::start`) |
 | Subprotocol | WebSocket; server accepts `Sec-WebSocket-Protocol: miniserver` |
 | TLS | Optional HTTP/TLS on same port via dual-stack listener (see [`src/tls.rs`](../src/tls.rs)); pairing trace is plain WS |
-| Browser upgrades | Refused (`403`) when an `Origin` header names anything but a LAN IP address (private, loopback or link-local); the Miniserver and Loxone Config send none. Messages are capped at 8 MiB. |
+| Browser upgrades | Refused (`403`) when an `Origin` header names anything but a LAN IP address (private, loopback or link-local); the Miniserver sends an empty `Origin`, which is accepted (browsers always send a URL or `null`). Messages are capped at 8 MiB. |
 
 ### Message types
 
