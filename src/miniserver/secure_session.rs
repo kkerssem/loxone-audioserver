@@ -1,4 +1,12 @@
 //! Secure pairing session state for Miniserver `secure/hello` and `secure/init`.
+//!
+//! **This authenticates nothing.** The handshake is answered so Loxone Config can pair, but
+//! no 7095 command depends on it: `secure/init` always replies with the fixed success JWT, and
+//! the init JWT is read without checking its signature. Checking it against the hello chain
+//! would prove nothing either, because the client sends that chain itself; only a certificate
+//! pinned at the first pairing would. The LAN is the trust boundary, as on 7091 (see
+//! docs/miniserver-protocol.md § Trust model). Signature and `session_keys` checks remain for
+//! diagnostics only (`PROBE_SESSION_KEYS_DECRYPT`, debug logs).
 
 use base64::prelude::*;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
@@ -288,6 +296,7 @@ fn miniserver_verify_key(chain: &[Certificate]) -> Result<RsaPublicKey, SecureIn
     rsa_public_key_from_cert(cert)
 }
 
+#[cfg(test)]
 fn find_verify_key_in_chain(chain: &[Certificate], jwt: &str) -> Option<RsaPublicKey> {
     for cert in chain {
         if let Ok(key) = rsa_public_key_from_cert(cert) {
@@ -338,32 +347,10 @@ fn verify_jwt_rs256<T: for<'de> Deserialize<'de>>(
     Ok(data.claims)
 }
 
-/// Prefer RS256 verify when hello cert is present; fall back to unverified parse (legacy compat).
-pub fn resolve_init_request(
-    jwt: &str,
-    state: &SecureSessionState,
-) -> Result<SecureInitRequest, SecureInitError> {
-    if let Some(hello) = &state.hello {
-        if let Ok(chain) = parse_cert_chain_pem(&hello.cert_chain_b64) {
-            if let Some(ms_key) = find_verify_key_in_chain(&chain, jwt) {
-                match verify_init_jwt(jwt, &ms_key) {
-                    Ok(req) => return Ok(req),
-                    Err(error) => {
-                        debug!(
-                            error = %error,
-                            "secure/init JWT verify failed; falling back to unverified parse"
-                        );
-                    }
-                }
-            } else {
-                debug!(
-                    "secure/init JWT did not verify against hello cert chain; falling back to unverified parse"
-                );
-            }
-        }
-    } else {
-        debug!("secure/init without prior secure/hello; parsing JWT without signature verify");
-    }
+/// Read the `secure/init` JWT's claims without checking its signature. A signature check
+/// against the hello chain authenticates nothing (the client sends that chain), so it is not
+/// pretended here; see the module docs.
+pub fn read_init_request(jwt: &str) -> Result<SecureInitRequest, SecureInitError> {
     parse_jwt_payload_unverified(jwt)
 }
 
@@ -1204,10 +1191,9 @@ mod tests {
     }
 
     #[test]
-    fn resolve_init_without_hello_uses_unverified_parse() {
+    fn read_init_request_accepts_an_unsigned_jwt() {
         let token = test_unsigned_init_jwt(DEFAULT_REMOTE_SESSION_TOKEN, UNIX_EPOCH);
-        let state = SecureSessionState::default();
-        let req = resolve_init_request(&token, &state).unwrap();
+        let req = read_init_request(&token).unwrap();
         assert_eq!(req.sub, INIT_SUB);
         assert_eq!(req.session_token, DEFAULT_REMOTE_SESSION_TOKEN);
     }

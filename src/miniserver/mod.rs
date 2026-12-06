@@ -240,7 +240,9 @@ impl Api {
     fn init(&mut self, command: &str, jwt: &str) -> anyhow::Result<String> {
         let stripped = crate::loxone_wire::strip_param(command, jwt);
 
-        if let Ok(req) = secure_session::resolve_init_request(jwt, &self.secure) {
+        // Not authentication: the reply below is the same whatever the JWT says (see
+        // `secure_session` module docs). The claims only feed the diagnostic decrypt probe.
+        if let Ok(req) = secure_session::read_init_request(jwt) {
             if secure_session::validate_init_request(
                 &req,
                 &self.secure.expected_session_token,
