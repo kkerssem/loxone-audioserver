@@ -74,7 +74,7 @@ Configs written by older Qobuz builds still load; their Qobuz keys are ignored a
 
 Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audioserver-ip>:7091`** (`remotecontrol`) and/or **7095** — see [traffic-paths.md](docs/traffic-paths.md).
 
-**Pairing:** cert-chain echo on `secure/hello`, fixed `LEGACY_JWT` on `secure/init` (same as reference lox-audioserver). See [miniserver-protocol.md](docs/miniserver-protocol.md#initial-onboarding-loxone-config-add).
+**Pairing:** cert-chain echo on `secure/hello`, fixed `LEGACY_JWT` on `secure/init` (same as reference lox-audioserver). See [miniserver-protocol.md](docs/miniserver-protocol.md#initial-onboarding-loxone-config-add). The handshake authenticates nothing: any device that reaches 7091 or 7095 can control the audioserver, so keep it on a trusted network ([trust model](docs/miniserver-protocol.md#trust-model)).
 
 **Album art:** `coverurl` in `audio_event` uses `http://<audioserver-host>:7091/cors-proxy?...`. Override the host with `--public-host <ip-or-hostname>`.
 
