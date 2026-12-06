@@ -32,7 +32,7 @@ use crate::player_state::Mode;
 use crate::upnp::stream::{RelayPolicy, RelayProfile, UpnpRadio, RADIO_PLAY_TIMEOUT};
 
 use super::{
-    ServiceRows, SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus,
+    PlayMode, RepeatMode, ServiceRows, SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus,
     STATION_AUDIOPATH_PREFIX,
 };
 
@@ -43,6 +43,8 @@ const PATH_PLAYER_CONTROL: &str = "player:player/control";
 const TRACK_INDEX_SLACK: usize = 3;
 const PATH_VOLUME: &str = "player:volume";
 const PATH_MUTE: &str = "settings:/mediaPlayer/mute";
+/// Repeat and shuffle in one setting (`playerPlayMode`; LS60 and Mu-so, 2026-12-06).
+const PATH_PLAY_MODE: &str = "settings:/mediaPlayer/playMode";
 const PATH_KEF_SOURCE: &str = "settings:/kef/play/physicalSource";
 const NAIM_PORT: u16 = 15081;
 
@@ -146,6 +148,9 @@ pub struct Stream800 {
     /// KEF: base of its airable paths (`airable:https://<n>.airable.io`), where its Qobuz
     /// items are; looked up once, on the first Qobuz item played.
     airable_base: Mutex<Option<String>>,
+    /// KEF: signed `setData` on port 4430, for writes port 80 refuses with HTTP 401
+    /// (firmware 3.0: the play mode).
+    kef_auth: Option<super::kef_auth::KefAuth>,
     /// Loxone radio (TuneIn, custom streams) played through the speaker's UPnP renderer.
     radio: UpnpRadio,
     /// Audiopath of our UPnP radio when a voice message took the speaker over.
@@ -187,6 +192,7 @@ impl Stream800 {
             last_station: Mutex::new(None),
             naim_power_seen: Mutex::new(None),
             airable_base: Mutex::new(None),
+            kef_auth: (vendor == Vendor::Kef).then(|| super::kef_auth::KefAuth::new(host)),
             radio: UpnpRadio::new(host, radio_relay_policy(vendor)),
             interrupted_radio: Mutex::new(None),
             wake: WakeTiming::DEFAULT,
@@ -221,16 +227,24 @@ impl Stream800 {
         unwrap_get_data(path, body)
     }
 
+    /// `setData` on port 80; a KEF write refused there with HTTP 401 goes signed to port 4430
+    /// ([`super::kef_auth`]).
     async fn set_data(&self, path: &str, role: &str, value: Value) -> Result<()> {
         let url = format!("http://{}/api/setData", self.host);
         let response = self
             .http
             .post(&url)
             .timeout(COMMAND_REQUEST_TIMEOUT)
-            .json(&json!({ "path": path, "role": role, "value": value }))
+            .json(&json!({ "path": path, "role": role, "value": &value }))
             .send()
             .await
             .map_err(|e| request_error(&format!("setData {path}"), e))?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            if let Some(auth) = &self.kef_auth {
+                debug!(host = %self.host, path, "setData refused on port 80; signing it");
+                return auth.set_data(path, role, value).await;
+            }
+        }
         if !response.status().is_success() {
             bail!("setData {path}: http {}", response.status());
         }
@@ -1034,7 +1048,37 @@ pub fn parse_status(
         play_session: play_session(player_data),
         station: station(player_data),
         track_path: str_at(player_data, "/trackRoles/path").to_string(),
+        play_mode: None,
     }
+}
+
+/// The `playerPlayMode` names and what they mean.
+const PLAY_MODES: [(&str, bool, RepeatMode); 6] = [
+    ("normal", false, RepeatMode::Off),
+    ("repeatAll", false, RepeatMode::All),
+    ("repeatOne", false, RepeatMode::One),
+    ("shuffle", true, RepeatMode::Off),
+    ("shuffleRepeatAll", true, RepeatMode::All),
+    ("shuffleRepeatOne", true, RepeatMode::One),
+];
+
+/// Repeat and shuffle from `settings:/mediaPlayer/playMode`
+/// (`{"type":"playerPlayMode","playerPlayMode":"repeatAll"}`).
+pub fn parse_play_mode(value: &Value) -> Option<PlayMode> {
+    let name = value.get("playerPlayMode")?.as_str()?;
+    PLAY_MODES
+        .iter()
+        .find(|(n, ..)| *n == name)
+        .map(|&(_, shuffle, repeat)| PlayMode { repeat, shuffle })
+}
+
+/// The `settings:/mediaPlayer/playMode` value for `mode`.
+fn play_mode_value(mode: PlayMode) -> Value {
+    let name = PLAY_MODES
+        .iter()
+        .find(|&&(_, shuffle, repeat)| shuffle == mode.shuffle && repeat == mode.repeat)
+        .map_or("normal", |(n, ..)| n);
+    json!({ "type": "playerPlayMode", "playerPlayMode": name })
 }
 
 /// A live stream from the speaker's own app that its `mediaRoles` can start again (see
@@ -1101,13 +1145,14 @@ impl SpeakerBackend for Stream800 {
             self.observe_live_stream(&status);
             return Ok(self.present_radio(self.present_stopped_station(status)));
         }
-        let (player_data, volume, mute, play_time) = tokio::join!(
+        let (player_data, volume, mute, play_time, play_mode) = tokio::join!(
             self.get_data(PATH_PLAYER_DATA),
             self.get_data(PATH_VOLUME),
             self.get_data(PATH_MUTE),
             self.get_data(PATH_PLAY_TIME),
+            self.get_data(PATH_PLAY_MODE),
         );
-        let status = parse_status(
+        let mut status = parse_status(
             power,
             &player_data?,
             &volume?,
@@ -1115,6 +1160,7 @@ impl SpeakerBackend for Stream800 {
             play_time.ok().as_ref(),
             source.as_deref(),
         );
+        status.play_mode = play_mode.ok().as_ref().and_then(parse_play_mode);
         self.observe_live_stream(&status);
         Ok(self.present_radio(self.present_stopped_station(status)))
     }
@@ -1262,6 +1308,11 @@ impl SpeakerBackend for Stream800 {
     /// Waking and retrying a play after it takes longer than a poll.
     fn command_timeout(&self) -> Option<Duration> {
         Some((self.wake.timeout * 2 + COMMAND_REQUEST_TIMEOUT * 3).max(RADIO_PLAY_TIMEOUT))
+    }
+
+    async fn set_play_mode(&self, mode: PlayMode) -> Result<()> {
+        self.set_data(PATH_PLAY_MODE, "value", play_mode_value(mode))
+            .await
     }
 
     /// Naim: `/nowplaying?cmd=next|prev` (port 80 `next_` / `previous` answer but do nothing on
@@ -2890,6 +2941,52 @@ mod tests {
             assert_eq!(status.title, "Radio Paradise - Main Mix");
         }
 
+        #[test]
+        fn play_mode_names_round_trip() {
+            for (name, shuffle, repeat) in PLAY_MODES {
+                let mode = PlayMode { repeat, shuffle };
+                let value = json!({"type": "playerPlayMode", "playerPlayMode": name});
+                assert_eq!(parse_play_mode(&value), Some(mode), "{name}");
+                assert_eq!(play_mode_value(mode), value);
+            }
+            assert_eq!(parse_play_mode(&json!({"playerPlayMode": "party"})), None);
+            assert_eq!(parse_play_mode(&json!({})), None);
+        }
+
+        #[tokio::test]
+        async fn naim_reads_and_sets_repeat_and_shuffle() {
+            let (fake, router) = getdata_router(&fake_with(&[
+                (PATH_PLAYER_DATA, first(fixture("muso_vtuner"))),
+                (PATH_VOLUME, json!({"type": "i32_", "i32_": 23})),
+                (
+                    PATH_PLAY_MODE,
+                    json!({"type": "playerPlayMode", "playerPlayMode": "shuffleRepeatAll"}),
+                ),
+            ]));
+            let addr = serve(fake.clone(), router).await;
+            let speaker = naim_on(&addr);
+            assert_eq!(
+                speaker.status().await.unwrap().play_mode,
+                Some(PlayMode {
+                    repeat: RepeatMode::All,
+                    shuffle: true
+                })
+            );
+            speaker
+                .set_play_mode(PlayMode {
+                    repeat: RepeatMode::One,
+                    shuffle: false,
+                })
+                .await
+                .unwrap();
+            let writes = fake.writes.lock().unwrap().clone();
+            assert_eq!(
+                writes.last().unwrap(),
+                &json!({"path": PATH_PLAY_MODE, "role": "value",
+                        "value": {"type": "playerPlayMode", "playerPlayMode": "repeatOne"}})
+            );
+        }
+
         #[tokio::test]
         async fn kef_poll_reads_the_source_once() {
             let fake = kef_fake();
@@ -2972,6 +3069,35 @@ mod tests {
         };
         let status = Stream800::new(host, vendor).status().await.unwrap();
         println!("{status:#?}");
+    }
+
+    /// Sets repeat and shuffle on a real speaker through each play mode and back to `normal`
+    /// (a KEF with firmware 3.0 goes through its authenticated API on port 4430):
+    /// `STREAM800_PLAYMODE=<host>:kef|naim cargo test live_play_mode -- --ignored --nocapture`
+    #[tokio::test]
+    #[ignore = "changes a real speaker's play mode, then sets it back to normal"]
+    async fn live_play_mode() {
+        let spec = std::env::var("STREAM800_PLAYMODE").expect("STREAM800_PLAYMODE=host:kef|naim");
+        let (host, vendor) = spec.split_once(':').expect("host:vendor");
+        let vendor = if vendor == "naim" {
+            Vendor::Naim
+        } else {
+            Vendor::Kef
+        };
+        let speaker = Stream800::new(host, vendor);
+        let read = || async { parse_play_mode(&speaker.get_data(PATH_PLAY_MODE).await.unwrap()) };
+        println!("before: {:?}", read().await);
+        let modes = PLAY_MODES
+            .iter()
+            .map(|&(_, shuffle, repeat)| PlayMode { repeat, shuffle })
+            .skip(1)
+            .chain([PlayMode::default()]);
+        for mode in modes {
+            speaker.set_play_mode(mode).await.unwrap();
+            let now = read().await;
+            println!("set {mode:?}: reads {now:?}");
+            assert_eq!(now, Some(mode));
+        }
     }
 
     /// Browses Qobuz on a real speaker the way the Loxone App's home folders and search do

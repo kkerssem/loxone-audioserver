@@ -10,13 +10,13 @@ use crate::{
     config::{LastPlayed, ZoneConfig},
     loxone_config::ZoneDescriptor,
     player_state::{Mode, PlayerState, Playerid},
-    remote::{IoCommand, IoEvent},
+    remote::{IoCommand, IoEvent, Repeat},
     speaker::{
         binding::{auto_bind_by_name, is_bound, resolve_targets, ZoneSpeakerTarget},
         discovery::remember,
         map::status_to_player_state,
-        DiscoveredSpeaker, SpeakerCommand, SpeakerEvent, SpeakerKind, SpeakerManager, SpeakerPower,
-        SpeakerStation, SpeakerStatus,
+        DiscoveredSpeaker, PlayMode, RepeatMode, SpeakerCommand, SpeakerEvent, SpeakerKind,
+        SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus,
     },
     zone_enrich::enrich_zone_state,
     zone_registry::{ZoneRegistry, ZoneUpdate},
@@ -411,6 +411,31 @@ pub(crate) fn plan_speaker_commands(
             }
             _ => Vec::new(),
         },
+        // Repeat and shuffle: one speaker setting, so the other half is kept from the last poll.
+        IoCommand::Repeat(_, _) | IoCommand::Shuffle(_, _) => match last {
+            Some(s)
+                if kind.is_some_and(SpeakerKind::sets_play_mode) && s.power == SpeakerPower::On =>
+            {
+                let current = s.play_mode.unwrap_or_default();
+                let mode = match cmd {
+                    IoCommand::Repeat(_, repeat) => PlayMode {
+                        repeat: match repeat {
+                            Repeat::Off => RepeatMode::Off,
+                            Repeat::All => RepeatMode::All,
+                            Repeat::One => RepeatMode::One,
+                        },
+                        ..current
+                    },
+                    IoCommand::Shuffle(_, on) => PlayMode {
+                        shuffle: on.unwrap_or(!current.shuffle),
+                        ..current
+                    },
+                    _ => current,
+                };
+                vec![SpeakerCommand::SetPlayMode(mode)]
+            }
+            _ => Vec::new(),
+        },
         // Next / previous track of what plays (an album, a playlist); live radio has none.
         IoCommand::QueuePlus(_) | IoCommand::QueueMinus(_) => match last {
             Some(s)
@@ -649,7 +674,11 @@ mod tests {
                 .unwrap()
                 .unwrap()
             {
-                SpeakerEvent::Status { status, .. } if status.volume == 25 => break,
+                SpeakerEvent::Status { status, .. }
+                    if status.volume == 25 && status.play_mode.is_some() =>
+                {
+                    break
+                }
                 _ => {}
             }
         }
@@ -659,6 +688,10 @@ mod tests {
                 SpeakerCommand::Power(true),
                 SpeakerCommand::Play,
                 SpeakerCommand::SetVolume(25),
+                SpeakerCommand::SetPlayMode(PlayMode {
+                    repeat: RepeatMode::Off,
+                    shuffle: true
+                }),
             ]
         );
     }
@@ -803,8 +836,69 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_commands_plan_nothing() {
-        assert!(plan(IoCommand::Shuffle(Playerid(1), None), Some(on(1))).is_empty());
+    fn repeat_and_shuffle_set_the_speakers_play_mode() {
+        let repeating = SpeakerStatus {
+            play_mode: Some(PlayMode {
+                repeat: RepeatMode::All,
+                shuffle: false,
+            }),
+            ..on(1)
+        };
+        // Each button keeps the other half of the setting.
+        assert_eq!(
+            plan(
+                IoCommand::Shuffle(Playerid(1), Some(true)),
+                Some(repeating.clone())
+            ),
+            vec![SpeakerCommand::SetPlayMode(PlayMode {
+                repeat: RepeatMode::All,
+                shuffle: true
+            })]
+        );
+        assert_eq!(
+            plan(
+                IoCommand::Shuffle(Playerid(1), None),
+                Some(repeating.clone())
+            ),
+            vec![SpeakerCommand::SetPlayMode(PlayMode {
+                repeat: RepeatMode::All,
+                shuffle: true
+            })],
+            "a bare shuffle toggles"
+        );
+        assert_eq!(
+            plan(IoCommand::Repeat(Playerid(1), Repeat::One), Some(repeating)),
+            vec![SpeakerCommand::SetPlayMode(PlayMode {
+                repeat: RepeatMode::One,
+                shuffle: false
+            })]
+        );
+        // Unknown mode counts as normal; nothing without a speaker that is on.
+        assert_eq!(
+            plan(IoCommand::Repeat(Playerid(1), Repeat::All), Some(on(1))),
+            vec![SpeakerCommand::SetPlayMode(PlayMode {
+                repeat: RepeatMode::All,
+                shuffle: false
+            })]
+        );
+        let asleep = SpeakerStatus {
+            power: SpeakerPower::Standby,
+            ..on(1)
+        };
+        assert!(plan(IoCommand::Repeat(Playerid(1), Repeat::All), Some(asleep)).is_empty());
+        assert!(plan(IoCommand::Repeat(Playerid(1), Repeat::All), None).is_empty());
+        for kind in [SpeakerKind::Beo, SpeakerKind::KefLegacy] {
+            let planned = plan_speaker_commands(
+                &IoCommand::Shuffle(Playerid(1), Some(true)),
+                Some(kind),
+                Some(&on(1)),
+                None,
+                50,
+                80,
+                |v| v,
+            );
+            assert!(planned.is_empty(), "{kind:?} does not set its play mode");
+        }
     }
 
     #[test]

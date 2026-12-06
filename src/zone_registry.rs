@@ -10,7 +10,7 @@ use crate::player_state::{Mode, PlayerState, Playerid};
 use crate::zone_volume;
 
 /// Dedup fingerprint for fan-out (omits scrubber `time`).
-pub type FanoutDedupKey = (usize, String, i64, String, String, String, i32);
+pub type FanoutDedupKey = (usize, String, i64, String, String, String, i32, u8, u8);
 
 const REWIND_UI_TIME_SECS: i64 = 1;
 
@@ -331,6 +331,8 @@ pub fn state_broadcast_key(state: &PlayerState) -> FanoutDedupKey {
         state.cover_url.clone(),
         state.audiopath.clone(),
         state.volume as i32,
+        state.plrepeat,
+        state.plshuffle,
     )
 }
 
@@ -851,6 +853,17 @@ mod tests {
         let mut b = a.clone();
         b.time = 164;
         assert_eq!(state_broadcast_key(&a), state_broadcast_key(&b));
+    }
+
+    #[test]
+    fn broadcast_key_sees_repeat_and_shuffle() {
+        let a = playing_state(1, "Song", "qobuz:1");
+        let mut b = a.clone();
+        b.plrepeat = 1;
+        assert_ne!(state_broadcast_key(&a), state_broadcast_key(&b));
+        let mut c = a.clone();
+        c.plshuffle = 1;
+        assert_ne!(state_broadcast_key(&a), state_broadcast_key(&c));
     }
 
     #[test]

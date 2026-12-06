@@ -42,6 +42,7 @@ Typed values are objects with a type tag: `{"type":"i32_","i32_":42}`, `{"type":
 | `player:player/data/playTime` | getData | `{"type":"i64_","i64_":<ms>}`: position in the current track | Verified |
 | `player:volume` | getData / setData `value` | `i32_` 0–100 | Verified |
 | `settings:/mediaPlayer/mute` | getData / setData `value` | `bool_` | Verified |
+| `settings:/mediaPlayer/playMode` | getData / setData `value` | Repeat and shuffle in one setting (below) | Verified; a KEF on firmware 3.0 takes setData only signed on port 4430 |
 | `player:player/control` | setData `activate` | Transport controls (below) | Verified |
 | `settings:/kef/play/physicalSource` | getData / setData `value` | **KEF only.** `kefPhysicalSource`: the active input, which is also the power state (below) | Verified on LS60 |
 
@@ -194,6 +195,25 @@ While a browsed item plays, `trackRoles.path` is the track (`qobuz:/track?id=…
 - **Wake:** select an input. Writing `powerOn` leaves an LS60 in its app-standby state; selecting an input (the last one seen, or `wifi`) wakes it.
 - `powerOn` is also reported briefly while a KEF wakes up; it is not an input.
 - **Playing a station or a service item from standby:** the audioserver wakes the KEF by selecting `wifi`, not the last input. Waking with the last input starts that input (often `tv`), and a `play` sent while the speaker starts up is lost. A KEF that is on another input is switched to `wifi` as well. After a wake, the `play` is sent again until the player leaves `stopped` (user report, LS60, 2026-11-21).
+
+## Repeat and shuffle
+
+`settings:/mediaPlayer/playMode` holds both: `{"type":"playerPlayMode","playerPlayMode":<mode>}` with `normal`, `repeatAll`, `repeatOne`, `shuffle`, `shuffleRepeatAll` or `shuffleRepeatOne` (the list is `settings:/mediaPlayer/playModes`). Changing one keeps the other, so a write starts from the last reading.
+
+- **Mu-so:** read and written on port 80 (2026-12-06, also in standby).
+- **LS60 (firmware 3.0.132):** read on port 80, but `setData` there answers **HTTP 401**. KEF's 3.0 release ("security enhancements to meet EU RED Directive cybersecurity requirements") moved some writes to an authenticated API on TLS port 4430. Verified 2026-12-06 with every mode and back to `normal` (`live_play_mode`).
+
+## KEF: authenticated API (firmware 3.0)
+
+A write port 80 refuses with HTTP 401 goes to `https://<speaker>:4430/api/setData` with the same JSON body and an `Authorization: HMAC_SHA256 …` header ([`kef_auth.rs`](../../src/speaker/kef_auth.rs), following [go-kef-w2](https://github.com/hilli/go-kef-w2) `kefw2/auth.go`, which recovered it from KEF Connect):
+
+| Step | Request | Answer (LS60) |
+|------|---------|---------------|
+| Add the user, once | Unsigned `{"path":"webserver:addUser","role":"activate","value":{"name":<user>,"password":<password>,"title":""}}` | 200 `null`; again: 500 "given name already exists" |
+| Signed write before the user exists | | 401 "Forbidden" |
+| Signed write | `Authorization: HMAC_SHA256 base64(user).nonce_b64.timestamp_ms.signature` | 200 with `{"timestamp":…,"value":…}` |
+
+The user is KEF Connect's fallback user (a fixed UUID); the password is `hex(md5("yek_" + user + "_user"))`. The signature: a random 6-byte nonce in base64 (`nonce`), that base64-encoded again (`nonce_b64`); key `sha256(nonce + password)`; HMAC-SHA256 over `user.nonce_b64.timestamp_ms.<full URL>.<body>`, in base64. The speaker's TLS certificate comes from KEF's own CA and is not checked. The device webpage's password (also new in 3.0) is not involved. Adding the user is the one change to the speaker; a factory reset presumably removes it.
 
 ## Volume
 

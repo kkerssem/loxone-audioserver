@@ -107,6 +107,19 @@ pub fn zone_transport_router() -> matchit::Router<ZoneTransportCommand> {
             ZoneTransportCommand::ShuffleOn,
         )
         .unwrap();
+    // The Loxone App's shuffle button (2026-12): `enable` / `disable`.
+    router
+        .insert(
+            "audio/{playerid}/shuffle/enable",
+            ZoneTransportCommand::ShuffleOn,
+        )
+        .unwrap();
+    router
+        .insert(
+            "audio/{playerid}/shuffle/disable",
+            ZoneTransportCommand::ShuffleOff,
+        )
+        .unwrap();
     router
         .insert("audio/{playerid}/shuffle", ZoneTransportCommand::Shuffle)
         .unwrap();
@@ -304,14 +317,15 @@ pub async fn dispatch(command: &str, sender: &mpsc::Sender<IoCommand>) -> anyhow
             sender
                 .send(IoCommand::Shuffle(playerid, Some(false)))
                 .await?;
-            empty_result(command, &result_name)
+            // `shuffle/disable` answers as `shuffle`, like `shuffle/0`.
+            empty_result(command, "shuffle")
         }
         ZoneTransportCommand::ShuffleOn => {
             let playerid = parse_playerid(&matched.params)?;
             sender
                 .send(IoCommand::Shuffle(playerid, Some(true)))
                 .await?;
-            empty_result(command, &result_name)
+            empty_result(command, "shuffle")
         }
         ZoneTransportCommand::Loudness => {
             let playerid = parse_playerid(&matched.params)?;
@@ -464,6 +478,8 @@ mod tests {
         assert!(is_zone_transport("audio/1/shuffle"));
         assert!(is_zone_transport("audio/1/shuffle/0"));
         assert!(is_zone_transport("audio/1/shuffle/1"));
+        assert!(is_zone_transport("audio/1/shuffle/enable"));
+        assert!(is_zone_transport("audio/1/shuffle/disable"));
     }
 
     #[test]
@@ -563,6 +579,17 @@ mod tests {
     #[tokio::test]
     async fn dispatch_shuffle_mode_sends_io_command() {
         let (tx, mut rx) = mpsc::channel(4);
+        for (command, on) in [
+            ("audio/2/shuffle/enable", true),
+            ("audio/2/shuffle/disable", false),
+        ] {
+            let body = dispatch(command, &tx).await.unwrap();
+            assert!(body.contains("shuffle_result"), "{body}");
+            match rx.recv().await {
+                Some(IoCommand::Shuffle(Playerid(2), Some(o))) if o == on => {}
+                other => panic!("expected Shuffle(2, Some({on})), got {other:?}"),
+            }
+        }
         dispatch("audio/2/shuffle/1", &tx).await.unwrap();
         match rx.recv().await {
             Some(IoCommand::Shuffle(Playerid(2), Some(true))) => {}

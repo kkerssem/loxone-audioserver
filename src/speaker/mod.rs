@@ -8,6 +8,7 @@
 pub mod beo;
 pub mod binding;
 pub mod discovery;
+pub mod kef_auth;
 pub mod kef_legacy;
 pub mod manager;
 pub mod map;
@@ -70,6 +71,12 @@ impl SpeakerKind {
         matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
+    /// Whether the backend sets repeat and shuffle (StreamUnlimited `playMode`; a KEF with
+    /// firmware 3.0 only over its authenticated API, see [`kef_auth`]).
+    pub fn sets_play_mode(self) -> bool {
+        matches!(self, Self::NaimStream800 | Self::KefStream800)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::KefStream800 => "kef_stream800",
@@ -121,6 +128,26 @@ pub struct SpeakerStatus {
     /// The speaker's own path of the track that plays (StreamUnlimited `trackRoles.path`, e.g.
     /// `qobuz:/track?id=…`); `""` if it has none.
     pub track_path: String,
+    /// Repeat and shuffle; `None` when the speaker has none or did not say.
+    pub play_mode: Option<PlayMode>,
+}
+
+/// Repeat and shuffle of what the speaker plays (StreamUnlimited
+/// `settings:/mediaPlayer/playMode`, one setting for both).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PlayMode {
+    pub repeat: RepeatMode,
+    pub shuffle: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RepeatMode {
+    #[default]
+    Off,
+    /// The whole album or playlist.
+    All,
+    /// The track.
+    One,
 }
 
 /// One page of a folder in a music service the speaker is logged into.
@@ -183,6 +210,8 @@ pub enum SpeakerCommand {
     PlayItemFrom(Arc<serde_json::Value>, crate::qobuz::StartTrack),
     /// Next (`true`) or previous track.
     Skip(bool),
+    /// Repeat and shuffle.
+    SetPlayMode(PlayMode),
 }
 
 impl SpeakerCommand {
@@ -247,6 +276,12 @@ pub trait SpeakerBackend: Send + Sync {
         anyhow::bail!("skip not supported by this speaker")
     }
 
+    /// Repeat and shuffle.
+    async fn set_play_mode(&self, mode: PlayMode) -> Result<()> {
+        let _ = mode;
+        anyhow::bail!("repeat and shuffle not supported by this speaker")
+    }
+
     /// One page (`start`, up to `count` rows) of a music service folder on the speaker.
     async fn browse(&self, path: &str, start: usize, count: usize) -> Result<ServiceRows> {
         let _ = (path, start, count);
@@ -284,6 +319,7 @@ pub trait SpeakerBackend: Send + Sync {
             SpeakerCommand::PlayItem(media) => self.play_item(&media).await,
             SpeakerCommand::PlayItemFrom(media, start) => self.play_item_from(&media, &start).await,
             SpeakerCommand::Skip(forward) => self.skip(forward).await,
+            SpeakerCommand::SetPlayMode(mode) => self.set_play_mode(mode).await,
         }
     }
 }
@@ -380,6 +416,7 @@ pub(crate) mod fake {
                 SpeakerCommand::SetVolume(level) => status.volume = level,
                 SpeakerCommand::Seek(seconds) => status.position_s = i64::from(seconds),
                 SpeakerCommand::Skip(_) => {}
+                SpeakerCommand::SetPlayMode(mode) => status.play_mode = Some(mode),
                 SpeakerCommand::PlayStation(_)
                 | SpeakerCommand::PlayItem(_)
                 | SpeakerCommand::PlayItemFrom(..) => {
@@ -451,6 +488,9 @@ pub(crate) mod fake {
         }
         async fn skip(&self, forward: bool) -> Result<()> {
             self.record(SpeakerCommand::Skip(forward))
+        }
+        async fn set_play_mode(&self, mode: PlayMode) -> Result<()> {
+            self.record(SpeakerCommand::SetPlayMode(mode))
         }
         async fn browse(&self, path: &str, start: usize, count: usize) -> Result<ServiceRows> {
             self.check()?;
