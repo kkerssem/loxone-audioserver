@@ -12,8 +12,6 @@ use crate::zone_volume;
 /// Dedup fingerprint for fan-out (omits scrubber `time`).
 pub type FanoutDedupKey = (usize, String, i64, String, String, String, i32, u8, u8);
 
-const REWIND_UI_TIME_SECS: i64 = 1;
-
 /// Who owns playback for a Loxone zone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlaybackSource {
@@ -338,9 +336,10 @@ fn same_track_for_time_fanout(prior: &PlayerState, state: &PlayerState) -> bool 
 }
 
 pub fn should_force_time_fanout(prior: &PlayerState, state: &PlayerState) -> bool {
+    // Back (the track restarts) or a seek backwards: the App counts on from what it was told,
+    // so a jump back is always sent, 0:00 included.
     if matches!(state.mode, Mode::Play | Mode::Pause)
-        && state.time == REWIND_UI_TIME_SECS
-        && prior.time > 5
+        && state.time < prior.time - 1
         && same_track_for_time_fanout(prior, state)
     {
         return true;
@@ -857,5 +856,41 @@ mod tests {
         let mut state = prior.clone();
         state.time = 102;
         assert!(should_force_time_fanout(&prior, &state));
+    }
+
+    #[test]
+    fn a_jump_back_on_the_same_track_is_sent() {
+        let mut prior = playing_state(1, "Song", "qobuz:1");
+        prior.time = 80;
+        let mut state = prior.clone();
+        // "Back" restarts the track: the LS60 reports 0 within half a second (2026-12-06).
+        state.time = 0;
+        assert!(should_force_time_fanout(&prior, &state));
+        state.time = 1;
+        assert!(should_force_time_fanout(&prior, &state));
+        state.time = 79;
+        assert!(should_force_time_fanout(&prior, &state));
+        // A second of poll jitter is not a jump.
+        state.time = 80;
+        assert!(!should_force_time_fanout(&prior, &state));
+        prior.time = 1;
+        state.time = 0;
+        assert!(!should_force_time_fanout(&prior, &state));
+
+        let mut reg = ZoneRegistry::new();
+        let mut playing = prior.clone();
+        playing.time = 80;
+        reg.apply_for_publish(ZoneUpdate::SetPlayerState {
+            player_id: Playerid(1),
+            state: playing.clone(),
+            source: None,
+        });
+        playing.time = 0;
+        let (_, published) = reg.apply_for_publish(ZoneUpdate::SetPlayerState {
+            player_id: Playerid(1),
+            state: playing,
+            source: None,
+        });
+        assert_eq!(published.map(|s| s.time), Some(0), "0:00 reaches the App");
     }
 }
