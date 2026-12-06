@@ -198,9 +198,15 @@ pub fn page(player_id: usize, start: usize, max_items: usize) -> (Vec<Value>, us
 /// What a tapped queue row (`queue/play/{unique_id}`) plays: the zone's list (Loxone id), from
 /// that row's track.
 pub fn play_target(player_id: usize, unique_id: &str) -> Option<(String, qobuz::StartTrack)> {
-    let queues = QUEUES.lock().ok()?;
-    let queue = queues.get(&player_id)?;
-    let row = queue.rows.iter().find(|row| row.unique_id == unique_id)?;
+    let mut queues = QUEUES.lock().ok()?;
+    let queue = queues.get_mut(&player_id)?;
+    let index = queue
+        .rows
+        .iter()
+        .position(|row| row.unique_id == unique_id)?;
+    // A track the list holds twice: the next poll must find the tapped row, not the playing one.
+    queue.current = Some(index);
+    let row = &queue.rows[index];
     Some((
         qobuz::loxone_id(&queue.list_path),
         qobuz::StartTrack {
@@ -316,6 +322,13 @@ mod tests {
         assert_eq!(
             observe(9103, list, "qobuz:/track?id=1", false).unwrap().0,
             2
+        );
+        // Tapping the first copy while the second plays marks the tapped row.
+        let (items, ..) = page(9103, 0, 50);
+        play_target(9103, items[0]["unique_id"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            observe(9103, list, "qobuz:/track?id=1", false).unwrap().0,
+            0
         );
     }
 

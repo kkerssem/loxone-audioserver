@@ -225,11 +225,7 @@ fn set_zone_queue(
     cover_proxy_base: &str,
     events: &broadcast::Sender<IoEvent>,
 ) {
-    let current = manager
-        .status_for_commands(playerid.0)
-        .map(|s| s.list_path)
-        .unwrap_or_default();
-    if current != list_path {
+    if !manager.is_listed(playerid.0, list_path) {
         debug!(
             player_id = playerid.0,
             "speaker list dropped: it plays another"
