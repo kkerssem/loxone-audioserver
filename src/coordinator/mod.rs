@@ -40,6 +40,7 @@ pub use crate::zone_enrich::apply_cover_proxy;
 pub use crate::zone_publish::{apply_zone_update, publish_zone_state};
 pub(crate) use admin::MusicSettings;
 pub(crate) use diagnosis::DiagnosisReport;
+pub(crate) use status::ZONE_STATUS_TIMEOUT;
 
 /// Run the coordinator. `speaker_events` is the channel speaker discovery and poll tasks report
 /// on; its sender is also handed to the speaker manager.
@@ -140,9 +141,12 @@ pub async fn run(
                 let _ = reply.send(state);
             }
             IoCommand::Statuses(playerids, reply) => {
+                // Each zone has its own budget: one slow zone (an offline Cast device) leaves
+                // only itself out, and the caller shows it idle.
                 let mut states = Vec::with_capacity(playerids.len());
                 for playerid in playerids {
-                    states.push(
+                    let state = tokio::time::timeout(
+                        status::ZONE_STATUS_TIMEOUT,
                         status::zone_status(
                             playerid,
                             &mut registry,
@@ -151,9 +155,13 @@ pub async fn run(
                             &mac_id,
                             &cover_proxy_base,
                             &cast_manager,
-                        )
-                        .await,
-                    );
+                        ),
+                    )
+                    .await;
+                    match state {
+                        Ok(state) => states.push(state),
+                        Err(_) => debug!(player_id = playerid.0, "zone status timed out"),
+                    }
                 }
                 let _ = reply.send(states);
             }

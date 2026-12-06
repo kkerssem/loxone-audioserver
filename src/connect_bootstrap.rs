@@ -120,7 +120,10 @@ pub async fn fetch_connect_player_states(
         );
         return player_ids.into_iter().map(idle).collect();
     }
-    let live = match tokio::time::timeout(STATUS_TIMEOUT, rx).await {
+    // The coordinator gives each zone its own budget; this only covers a coordinator that is
+    // busy or gone.
+    let budget = STATUS_TIMEOUT + crate::coordinator::ZONE_STATUS_TIMEOUT * player_ids.len() as u32;
+    let live = match tokio::time::timeout(budget, rx).await {
         Ok(Ok(states)) => states,
         Ok(Err(_)) | Err(_) => {
             debug!(

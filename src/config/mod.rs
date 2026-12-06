@@ -73,13 +73,18 @@ static CACHE: LazyLock<RwLock<AudioserverConfigFile>> =
 /// from. It stands for the file, which is no longer read back on every update.
 static COMMITTED_PLAYERS: Mutex<Option<Vec<PlayerMapping>>> = Mutex::new(None);
 
-/// Set once [`spawn_flusher`] runs: saves then only mark the config changed.
+/// Set once [`spawn_flusher`] runs: [`AudioserverConfigFile::update_deferred`] then only marks
+/// the config changed.
 static DEFERRED: AtomicBool = AtomicBool::new(false);
 /// The cache holds changes not yet written.
 static DIRTY: AtomicBool = AtomicBool::new(false);
 static FLUSH: Notify = Notify::const_new();
+/// Held from taking a snapshot of the cache until it is on disk, so writes land in the order
+/// their snapshots were taken. Always taken while the cache lock is held, never the other way.
+static FILE_LOCK: Mutex<()> = Mutex::new(());
 
-/// How long a change waits to be written, so a burst (volume, track changes) is one write.
+/// How long a deferred change waits to be written, so a burst (volume steps, track changes) is
+/// one write.
 pub const FLUSH_DELAY: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
@@ -125,6 +130,7 @@ impl AudioserverConfigFile {
         f(&CACHE.read().expect("config lock"))
     }
 
+    /// Edit the config and write it now; a failed write is returned.
     pub fn update<F, R>(f: F) -> Result<R>
     where
         F: FnOnce(&mut Self) -> Result<R>,
@@ -132,10 +138,27 @@ impl AudioserverConfigFile {
         Self::update_keeping(Keep::Mappings, f)
     }
 
+    /// [`Self::update`] for frequent, low-stakes changes (volume, last played): once
+    /// [`Self::spawn_flusher`] runs, the file is written within [`FLUSH_DELAY`] instead of now,
+    /// and a failed write is retried and logged rather than returned.
+    pub fn update_deferred<F, R>(f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Self) -> Result<R>,
+    {
+        Self::commit(Keep::Mappings, DEFERRED.load(Ordering::Acquire), f)
+    }
+
     /// [`Self::update`] where `keep` says which device mappings on disk the edit may clear.
     /// A normal update restores mappings an in-memory row lost; an edit that clears a mapping
     /// on purpose (the admin page) must name the players it owns, or the clear is undone.
     pub fn update_keeping<F, R>(keep: Keep, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Self) -> Result<R>,
+    {
+        Self::commit(keep, false, f)
+    }
+
+    fn commit<F, R>(keep: Keep, deferred: bool, f: F) -> Result<R>
     where
         F: FnOnce(&mut Self) -> Result<R>,
     {
@@ -151,7 +174,12 @@ impl AudioserverConfigFile {
             }
         }
         Self::set_committed_players(&guard);
-        guard.save_to_disk()?;
+        if deferred {
+            DIRTY.store(true, Ordering::Release);
+            FLUSH.notify_one();
+        } else {
+            guard.save_to_disk()?;
+        }
         Ok(out)
     }
 
@@ -205,24 +233,21 @@ impl AudioserverConfigFile {
         Ok(cfg)
     }
 
-    /// Write now, or, once [`spawn_flusher`] runs, mark the config changed for the next flush.
+    /// Write the whole config now. Called with the cache locked (`self` is the cache), so it
+    /// also writes any deferred change.
     fn save_to_disk(&self) -> Result<()> {
         #[cfg(test)]
         if !Self::test_disk_redirect_active() {
             return Ok(());
         }
-        if DEFERRED.load(Ordering::Acquire) {
+        let data = serde_json::to_string_pretty(self).context("serialize audioserver config")?;
+        let _file = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        DIRTY.store(false, Ordering::Release);
+        let result = Self::write_data(&Self::disk_path(), &data);
+        if result.is_err() {
             DIRTY.store(true, Ordering::Release);
-            FLUSH.notify_one();
-            return Ok(());
         }
-        Self::write_atomically(&Self::disk_path(), self)
-    }
-
-    /// Write through a temporary file and a rename, so a crash never leaves half a file.
-    fn write_atomically(path: &Path, cfg: &Self) -> Result<()> {
-        let data = serde_json::to_string_pretty(cfg).context("serialize audioserver config")?;
-        Self::write_data(path, &data)
+        result
     }
 
     fn write_data(path: &Path, data: &str) -> Result<()> {
@@ -233,26 +258,28 @@ impl AudioserverConfigFile {
         std::fs::rename(&partial, path).with_context(|| format!("rename to {}", path.display()))
     }
 
-    /// Write pending changes now. Called by the flush task, at shutdown and before the file is
-    /// copied; a failed write stays pending.
+    /// Write pending deferred changes now. Called by the flush task, at shutdown and before
+    /// the file is copied; a failed write stays pending.
     pub fn flush() {
+        let guard = CACHE.read().expect("config lock");
         if !DIRTY.swap(false, Ordering::AcqRel) {
             return;
         }
-        let data = {
-            let guard = CACHE.read().expect("config lock");
-            serde_json::to_string_pretty(&*guard)
-        };
+        let data = serde_json::to_string_pretty(&*guard);
+        // Taken before the cache is released, so no later snapshot is written before this one.
+        let _file = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        drop(guard);
         let result = data
             .context("serialize audioserver config")
             .and_then(|data| Self::write_data(&Self::disk_path(), &data));
         if let Err(e) = result {
             DIRTY.store(true, Ordering::Release);
-            warn!(path = CONFIG_FILENAME, error = %e, "failed to save audioserver config");
+            warn!(path = %CONFIG_FILENAME, error = %e, "failed to save audioserver config");
         }
     }
 
-    /// From now on, saves are written by a task at most every [`FLUSH_DELAY`].
+    /// From now on, [`Self::update_deferred`] changes are written by a task at most every
+    /// [`FLUSH_DELAY`]; a failed write is tried again after the same delay.
     pub fn spawn_flusher() -> tokio::task::JoinHandle<()> {
         DEFERRED.store(true, Ordering::Release);
         tokio::spawn(async {
@@ -261,6 +288,9 @@ impl AudioserverConfigFile {
                 tokio::time::sleep(FLUSH_DELAY).await;
                 if let Err(e) = tokio::task::spawn_blocking(Self::flush).await {
                     warn!(error = %e, "audioserver config flush task failed");
+                }
+                if DIRTY.load(Ordering::Acquire) {
+                    FLUSH.notify_one();
                 }
             }
         })
@@ -616,6 +646,32 @@ mod tests {
             std::fs::remove_file(&path).unwrap();
             AudioserverConfigFile::flush();
             assert!(!path.exists());
+        });
+    }
+
+    #[test]
+    fn an_immediate_update_also_writes_deferred_changes() {
+        AudioserverConfigFile::with_test_disk(|path| {
+            AudioserverConfigFile::reset_cache_for_test(AudioserverConfigFile::default());
+            // Without the flush task a deferred update is written at once too.
+            ZoneConfig::update_deferred(|cfg| {
+                cfg.ensure_player_stub(2).name = "Hall".into();
+                Ok(())
+            })
+            .unwrap();
+            assert!(std::fs::read_to_string(&path).unwrap().contains("Hall"));
+
+            DIRTY.store(true, Ordering::Release);
+            AudioserverConfigFile::update(|file| {
+                file.audioserver.ensure_player_stub(2).name = "Porch".into();
+                Ok(())
+            })
+            .unwrap();
+            assert!(std::fs::read_to_string(&path).unwrap().contains("Porch"));
+            assert!(
+                !DIRTY.load(Ordering::Acquire),
+                "the whole cache was written"
+            );
         });
     }
 

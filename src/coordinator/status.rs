@@ -61,6 +61,9 @@ pub(crate) async fn all_player_states(
     states
 }
 
+/// Budget for one zone's state in `IoCommand::Statuses`.
+pub(crate) const ZONE_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 /// One zone's state for `Status`: the registry snapshot, or, while its slot is empty, what the
 /// backends report (which seeds the registry).
 pub(crate) async fn zone_status(

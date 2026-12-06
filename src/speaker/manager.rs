@@ -516,10 +516,13 @@ impl ZoneTask {
     }
 
     fn next_wait(&self) -> Duration {
-        if let Some(wait) = unreachable_wait(&self.timing, self.failures) {
-            return wait;
-        }
+        // Right after a command (e.g. a power-on), poll fast even if the speaker was away.
         let settling = self.fast_until.is_some_and(|until| Instant::now() < until);
+        if !settling {
+            if let Some(wait) = unreachable_wait(&self.timing, self.failures) {
+                return wait;
+            }
+        }
         let playing = self
             .shared
             .last

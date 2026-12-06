@@ -309,7 +309,8 @@ pub enum IoCommand {
     /// `audio/{id}/repeat/{0|1|3}`: off, the list, the track.
     Repeat(Playerid, Repeat),
     Status(Playerid, oneshot::Sender<PlayerState>),
-    /// [`IoCommand::Status`] for several zones in one round trip (connect, lag resync).
+    /// [`IoCommand::Status`] for several zones in one round trip (connect, lag resync). A zone
+    /// that does not answer within its own budget is left out of the reply.
     Statuses(Vec<Playerid>, oneshot::Sender<Vec<PlayerState>>),
     AllPlayerStatus(oneshot::Sender<Vec<PlayerState>>),
     /// `None` = toggle current shuffle; `Some` = explicit on/off (`shuffle/0|1`,

@@ -316,7 +316,7 @@ fn remember_last_played(playerid: Playerid, status: &SpeakerStatus, kind: Speake
     if unchanged {
         return;
     }
-    let result = ZoneConfig::update(|cfg| {
+    let result = ZoneConfig::update_deferred(|cfg| {
         cfg.ensure_player_stub(playerid.0).last_played = Some(item);
         Ok(())
     });

@@ -121,8 +121,10 @@ pub async fn cast_pause(client: &CastClient) -> Result<()> {
 }
 
 pub async fn cast_stop(client: &CastClient) -> Result<()> {
-    within_control_timeout("Cast stop", async {
-        let _ = client.stop_media().await;
+    // Stopping may fail or time out; the client is disconnected either way, or its reconnect
+    // task keeps the connection alive.
+    let _ = tokio::time::timeout(CONTROL_TIMEOUT, client.stop_media()).await;
+    within_control_timeout("Cast disconnect", async {
         client
             .disconnect()
             .await

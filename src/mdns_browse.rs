@@ -1,46 +1,22 @@
 //! Generic mDNS browse loop used by Cast and speaker discovery.
 //!
-//! One daemon serves every browse for the life of the process: starting one per browse cost a
-//! thread, sockets and a blocking shutdown each time. A service type is browsed by one caller
-//! at a time, since the daemon keeps a single listener per type.
+//! Each browse runs its own daemon, so it reports only devices that answer now: a shared
+//! daemon would answer from its cache, with addresses of devices that moved or left.
 
 use anyhow::{Context, Result};
-use mdns_sd::{ResolvedService, ServiceDaemon};
+use mdns_sd::ResolvedService;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tracing::warn;
+use tracing::{debug, warn};
 
-/// The shared daemon, started on first use (and again if starting failed).
-fn daemon() -> Result<ServiceDaemon> {
-    static DAEMON: Mutex<Option<ServiceDaemon>> = Mutex::new(None);
-    let mut slot = DAEMON.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(daemon) = slot.as_ref() {
-        return Ok(daemon.clone());
-    }
-    let daemon = ServiceDaemon::new().context("create mDNS daemon")?;
-    *slot = Some(daemon.clone());
-    Ok(daemon)
-}
-
-/// The lock that keeps browses of `service_type` one at a time.
-fn type_lock(service_type: &str) -> Arc<tokio::sync::Mutex<()>> {
-    static LOCKS: Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = Mutex::new(None);
-    let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
-    locks
-        .get_or_insert_with(HashMap::new)
-        .entry(service_type.to_string())
-        .or_default()
-        .clone()
-}
+/// How long to wait for a browse daemon to confirm it stopped.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
 
 pub async fn browse_mdns_resolved(
     service_type: &str,
     timeout: Duration,
 ) -> Result<Vec<ResolvedService>> {
-    let lock = type_lock(service_type);
-    let _browsing = lock.lock().await;
-    let mdns = daemon()?;
+    let mdns = mdns_sd::ServiceDaemon::new().context("create mDNS daemon")?;
     let receiver = mdns
         .browse(service_type)
         .with_context(|| format!("browse {service_type}"))?;
@@ -75,10 +51,19 @@ pub async fn browse_mdns_resolved(
     }
 
     let list: Vec<ResolvedService> = pending.into_values().collect();
-    if let Err(e) = mdns.stop_browse(service_type) {
-        warn!(service_type, error = %e, "mdns stop browse failed");
-    }
     drop(receiver);
+    // Waited for without blocking a runtime thread.
+    match mdns.shutdown() {
+        Ok(status) => {
+            if tokio::time::timeout(SHUTDOWN_WAIT, status.recv_async())
+                .await
+                .is_err()
+            {
+                debug!(service_type = %service_type, "mdns daemon shutdown not confirmed");
+            }
+        }
+        Err(e) => debug!(service_type = %service_type, error = %e, "mdns daemon shutdown failed"),
+    }
     Ok(list)
 }
 

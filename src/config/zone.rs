@@ -275,6 +275,15 @@ impl ZoneConfigBody {
         crate::config::AudioserverConfigFile::update(|file| f(&mut file.audioserver))
     }
 
+    /// [`Self::update`] for frequent changes; see
+    /// [`AudioserverConfigFile::update_deferred`](crate::config::AudioserverConfigFile::update_deferred).
+    pub fn update_deferred<F, R>(f: F) -> Result<R>
+    where
+        F: FnOnce(&mut Self) -> Result<R>,
+    {
+        crate::config::AudioserverConfigFile::update_deferred(|file| f(&mut file.audioserver))
+    }
+
     /// Set the zone's speaker and Cast device exactly as given (`binding` normalized), clearing
     /// the fields it leaves empty, and save.
     pub fn set_binding(player_id: usize, binding: &ZoneBinding) -> Result<()> {
