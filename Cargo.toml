@@ -41,6 +41,7 @@ oxicast = { version = "0.0.3", default-features = false, features = ["discovery"
 
 [dev-dependencies]
 serial_test = { version = "4", features = ["async"] }
+tokio = { version = "1", features = ["test-util"] }
 
 
 [profile.release]
