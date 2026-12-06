@@ -193,6 +193,14 @@ This section records what we learned from live Loxone Config onboarding (2026-05
 
 The Miniserver accepts the canned success JWT (expired 2022 timestamps) in 2026 traces. Reference lox-audioserver never decrypts `session_keys` either. Encrypted post-pairing traffic on 7095 is not implemented yet ([`src/tls.rs`](../src/tls.rs)).
 
+### Trust model
+
+**7095 authenticates nothing; the LAN is the trust boundary** (as on 7091, whose `secure/authenticate` is a stub too). The pairing handshake above is answered only so Loxone Config can pair:
+
+- `secure/init` always replies with `LEGACY_JWT`, whatever the request JWT says. Its claims are read without a signature check and only feed the diagnostic `session_keys` probe.
+- No 7095 command (`setconfig`, volumes, transport, …) depends on a secure session, so any LAN client that reaches 7095 can act as the Miniserver.
+- A signature check against the `secure/hello` chain would not change that: the client sends that chain itself. Only a Miniserver certificate pinned at the first pairing (trust on first use), with config-changing commands refused without a verified session, would authenticate the Miniserver. The captured real init JWT does verify against its own hello chain ([`verify_audit_init_jwt`](../src/miniserver/secure_session.rs)), so this is possible; it is not done because a Miniserver replacement or certificate renewal would then need an unpair first. Run the audioserver on a trusted network segment.
+
 ### `secure/hello` — cert chain echo vs audioserver identity
 
 **What the Miniserver sends:** `data` decodes to a **Loxone PKI certificate chain** (typically 3 certs):
@@ -472,7 +480,7 @@ The path JWT is **not ignored by the Miniserver** — payload fields observed in
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | Parses request JWT (RS256 verify when hello chain present, else unverified); validates `sub`, `session_token`, `exp`; stores state. Returns **`LEGACY_JWT`**. Best-effort `session_keys` decrypt (logged at `DEBUG` on failure). |
+| **Current** | Reads the request JWT's claims **without** a signature check ([Trust model](#trust-model)); when `sub`, `session_token` and `exp` fit, stores them and runs the best-effort `session_keys` decrypt (logged at `DEBUG` on failure). Always returns **`LEGACY_JWT`**. |
 | **Reference** | `secureHandlers.init` — **same** fixed `LEGACY_JWT`; does not parse path JWT |
 
 #### Debug flag
@@ -494,9 +502,10 @@ Set `PROBE_SESSION_KEYS_DECRYPT=1` and `RUST_LOG=loxone_audioserver=debug` for d
 #### Future work (Phase 4+)
 
 1. ~~Parse and validate init JWT; return `LEGACY_JWT`.~~ **Done**
-2. ~~Best-effort JWT verify + `session_keys` decrypt probe.~~ **Done (observability only)**
-3. TLS dual-stack on 7095/7091 ([`src/tls.rs`](../src/tls.rs) deferred; may require Loxone-issued audioserver identity).
-4. Encrypted post-pairing channel — blocked on understanding real audioserver PKI / `session_keys` key source without hardware capture.
+2. ~~Best-effort `session_keys` decrypt probe.~~ **Done (observability only)**; the JWT signature check was removed as it authenticated nothing ([Trust model](#trust-model))
+3. Pin the Miniserver certificate on first pairing and require a verified session for config-changing commands ([Trust model](#trust-model)).
+4. TLS dual-stack on 7095/7091 ([`src/tls.rs`](../src/tls.rs) deferred; may require Loxone-issued audioserver identity).
+5. Encrypted post-pairing channel — blocked on understanding real audioserver PKI / `session_keys` key source without hardware capture.
 
 ---
 
