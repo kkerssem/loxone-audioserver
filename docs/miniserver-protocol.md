@@ -175,7 +175,7 @@ sequenceDiagram
 
 The Miniserver expects the default **cert-chain echo** in `secure_hello_result.public_key` before it sends `secure/init`. Returning audioserver SPKI instead of the echo breaks onboarding (see research section).
 
-**Port note:** Miniserver onboarding uses **7095 only** ([`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt)). `audio/cfg/getkey/full` on **7091** is the [Web UI bootstrap](web-ui-protocol.md#getkey) path — it may appear in the same wall-clock window if the app or Config opens the music UI in parallel, but it is **not** part of the 7095 pairing sequence and is not how the Miniserver learns the audioserver pubkey for `session_keys`.
+**Port note:** Miniserver onboarding uses **7095 only** ([`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt)). `audio/cfg/getkey/full` on **7091** is the [Web UI bootstrap](web-ui-protocol.md#audiocfggetkeyfull) path — it may appear in the same wall-clock window if the app or Config opens the music UI in parallel, but it is **not** part of the 7095 pairing sequence and is not how the Miniserver learns the audioserver pubkey for `session_keys`.
 
 ---
 
@@ -483,7 +483,7 @@ The path JWT is **not ignored by the Miniserver** — payload fields observed in
 
 #### `session_keys` decrypt notes
 
-Miniserver RSA-encrypts `session_keys` with an **audioserver public key stored on the Miniserver / in Loxone Config** for that device serial. The source of that pubkey during **7095** onboarding is **not documented** and is **not** the hello cert chain (probe logs show no SPKI match). It is also **not** `audio/cfg/getkey/full` on **7091** — that endpoint serves the [Web UI login bootstrap](web-ui-protocol.md#getkey) only ([traffic-paths.md](traffic-paths.md)).
+Miniserver RSA-encrypts `session_keys` with an **audioserver public key stored on the Miniserver / in Loxone Config** for that device serial. The source of that pubkey during **7095** onboarding is **not documented** and is **not** the hello cert chain (probe logs show no SPKI match). It is also **not** `audio/cfg/getkey/full` on **7091** — that endpoint serves the [Web UI login bootstrap](web-ui-protocol.md#audiocfggetkeyfull) only ([traffic-paths.md](traffic-paths.md)).
 
 **Decrypt is optional for Config onboarding.** Failures do not block pairing. See [Secure pairing — research findings](#secure-pairing--research-findings) for PKI hypotheses and log fixtures.
 
@@ -727,7 +727,7 @@ These routes return simple `*_result: true`, empty string, or `{ "error": "not-i
 | `audio/cfg/timezone/{tz}` | `timezone_result: true` | `placeholder('timezone')` |
 | `audio/cfg/presencemode/{playerid}/{mode}` | `presencemode_result: true` | `placeholder('presencemode')` |
 | `audio/cfg/identify/off` | `off_result: true` | `configHandlers.identify` |
-| `audio/cfg/diagnosis` | `{ "error": -1 }` via `not_implemented` — **not observed on 7095** (Loxone App uses **7091**; see [web-ui-protocol.md — Diagnosis](web-ui-protocol.md#diagnosis--audio-cfgdiagnosis)) | `configHandlers.diagnosis` |
+| `audio/cfg/diagnosis` | `{ "error": -1 }` via `not_implemented` — **not observed on 7095** (Loxone App uses **7091**; see [web-ui-protocol.md — Diagnosis](web-ui-protocol.md#diagnosis--audiocfgdiagnosis)) | `configHandlers.diagnosis` |
 | `audio/cfg/diagcmd/{cmd}` | `not_implemented` — seen once after `ready` as `diagcmd/patch:vrfy` (Miniserver 17.3, 2026-11); purpose unknown | — |
 | `audio/cfg/forget` | `not_implemented` | Config forget (distinct from **`secure/forget`**) |
 | `audio/cfg/reboot` | `not_implemented` | `configHandlers.restart` |
@@ -814,7 +814,7 @@ The structure-control / music-app zone header (`AudioZoneControl`) always wires 
 
 #### Not related: `audio_queue_event.restrictions`
 
-Queue push events include `restrictions` (reference servers use `1`). That field affects queue-panel behaviour, not transport skip buttons. See [web-ui-protocol.md § audio_queue_event](web-ui-protocol.md#push-audio_queue_event).
+Queue push events include `restrictions` (reference servers use `1`; this audioserver sends none today). That field affects queue-panel behaviour, not transport skip buttons. See [web-ui-protocol.md § getqueue_result](web-ui-protocol.md#appendix-getqueue_result).
 
 #### This audioserver (intentional)
 
