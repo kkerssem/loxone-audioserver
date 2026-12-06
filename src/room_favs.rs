@@ -311,7 +311,7 @@ pub fn item_to_wire_json(item: &RoomFavItem) -> Value {
     obj.remove("speaker_media");
     obj.insert(
         "coverurl".into(),
-        json!(crate::zone_enrich::resign_proxied_cover(&item.coverurl)),
+        json!(crate::zone_enrich::stored_cover(&item.coverurl)),
     );
     if matches!(
         item.item_type.as_str(),

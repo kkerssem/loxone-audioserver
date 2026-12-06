@@ -67,7 +67,7 @@ pub fn load(playerid: usize) -> RecentStoreFile {
     };
     let mut file: RecentStoreFile = serde_json::from_str(&data).unwrap_or_default();
     for item in &mut file.items {
-        item.coverurl = crate::zone_enrich::resign_proxied_cover(&item.coverurl);
+        item.coverurl = crate::zone_enrich::stored_cover(&item.coverurl);
     }
     file
 }

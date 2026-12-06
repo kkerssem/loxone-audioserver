@@ -79,6 +79,9 @@ pub async fn store(dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf> {
     tokio::fs::create_dir_all(dir)
         .await
         .with_context(|| format!("create {}", dir.display()))?;
+    // One upload at a time, so two cannot both pass the size check before either is written.
+    static STORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _guard = STORE_LOCK.lock().await;
     prune(dir, MAX_AGE).await;
     let path = dir.join(&file_name);
     // An upload under the same name replaces the earlier one, so its bytes are not counted.

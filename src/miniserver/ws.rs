@@ -113,6 +113,14 @@ async fn ws_handler(
         warn!(port = 7095, api = "miniserver", %origin, "miniserver websocket refused a web page origin");
         return StatusCode::FORBIDDEN.into_response();
     }
+    // What the Miniserver sends, for checking the rule above against a real one.
+    debug!(
+        port = 7095,
+        api = "miniserver",
+        origin = ?headers.get(header::ORIGIN),
+        user_agent = ?headers.get(header::USER_AGENT),
+        "miniserver websocket upgrade"
+    );
     ws.protocols(["miniserver"])
         .accept_unmasked_frames(true)
         .max_message_size(MAX_MESSAGE_BYTES)
@@ -120,12 +128,13 @@ async fn ws_handler(
 }
 
 /// The `Origin` of an upgrade a web page made: only the Miniserver talks to 7095, and it sends
-/// no origin or an address, while a page (including one that rebinds its name to this
-/// address) has a name. Without this check any page in a LAN browser could rewrite or clear
-/// the Loxone config with `setconfig`.
+/// no origin (or, at most, its own LAN address), while a page on the internet has a name or a
+/// public address (and one that rebinds its name to this address keeps the name). Without
+/// this check any page in a LAN browser could rewrite or clear the Loxone config with
+/// `setconfig`.
 fn refused_origin(headers: &HeaderMap) -> Option<String> {
     let origin = headers.get(header::ORIGIN)?.to_str().unwrap_or("?");
-    (!crate::net_util::is_ip_host(origin)).then(|| origin.to_string())
+    (!crate::net_util::is_lan_ip_host(origin)).then(|| origin.to_string())
 }
 
 async fn send_audio_events(socket: &mut WebSocket, states: &[PlayerState]) -> bool {
@@ -348,6 +357,10 @@ mod tests {
     fn web_page_origins_are_refused() {
         assert_eq!(refused_origin(&HeaderMap::new()), None, "the Miniserver");
         assert_eq!(refused_origin(&with_origin("http://192.168.1.77")), None);
+        assert!(
+            refused_origin(&with_origin("http://203.0.113.5")).is_some(),
+            "a page served from a public address"
+        );
         assert_eq!(
             refused_origin(&with_origin("https://evil.example")).as_deref(),
             Some("https://evil.example")

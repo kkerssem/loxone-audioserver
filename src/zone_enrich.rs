@@ -16,38 +16,35 @@ pub fn proxied_cover_url(base: &str, url: &str, id: &str) -> String {
     )
 }
 
-/// A cover URL through our cors-proxy with a valid signature: one stored before covers were
-/// signed (recents, favourites) is signed again. Any other URL is returned as it is.
-pub fn resign_proxied_cover(url: &str) -> String {
-    let Some((base, _)) = url.split_once("/cors-proxy?") else {
-        return url.to_string();
-    };
-    let Ok(parsed) = reqwest::Url::parse(url) else {
-        return url.to_string();
-    };
-    let (mut target, mut id, mut sig, mut revision) = (None, None, None, None);
+/// The `url` target of a cover URL through our cors-proxy, and whether its `sig` is valid;
+/// `None` for any other URL.
+fn proxied_cover_target(url: &str) -> Option<(String, bool)> {
+    if !url.contains("/cors-proxy?") {
+        return None;
+    }
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let (mut target, mut sig) = (None, None);
     for (key, value) in parsed.query_pairs() {
-        let value = Some(value.into_owned());
         match key.as_ref() {
-            "url" => target = value,
-            "id" => id = value,
-            "sig" => sig = value,
-            "v" => revision = value,
+            "url" => target = Some(value.into_owned()),
+            "sig" => sig = Some(value.into_owned()),
             _ => {}
         }
     }
-    let Some(target) = target else {
-        return url.to_string();
-    };
-    if sig.is_some_and(|sig| crate::proxy_sign::verify(&target, &sig)) {
-        return url.to_string();
+    let target = target?;
+    let signed = sig.is_some_and(|sig| crate::proxy_sign::verify(&target, &sig));
+    Some((target, signed))
+}
+
+/// A cover URL read back from recents or favourites. One through our cors-proxy that is not
+/// signed (stored before covers were signed) becomes its target, for the App to load
+/// itself: never signed again here, as a stored cover may have come from metadata another
+/// device controls, and signing its target would let the relay fetch it.
+pub fn stored_cover(url: &str) -> String {
+    match proxied_cover_target(url) {
+        Some((target, false)) => target,
+        _ => url.to_string(),
     }
-    let mut signed = proxied_cover_url(base, &target, id.as_deref().unwrap_or("x"));
-    if let Some(revision) = revision {
-        signed.push_str("&v=");
-        signed.push_str(&urlencoding::encode(&revision));
-    }
-    signed
 }
 
 /// Rewrite HTTPS cover URLs through the 7091 cors-proxy when configured.
@@ -58,8 +55,10 @@ pub fn apply_cover_proxy(state: &mut PlayerState, base: Option<&str>) {
     if state.cover_url.is_empty() {
         return;
     }
-    if state.cover_url.contains("/cors-proxy?") {
-        state.cover_url = resign_proxied_cover(&state.cover_url);
+    // Already ours and signed (a republished state). A cors-proxy URL without a valid
+    // signature came from metadata: it is proxied as an ordinary cover, so the signature
+    // covers that whole URL and never the target it names.
+    if matches!(proxied_cover_target(&state.cover_url), Some((_, true))) {
         return;
     }
     let id = if state.album.is_empty() {
@@ -168,29 +167,32 @@ mod tests {
     }
 
     #[test]
-    fn a_stored_unsigned_cover_is_signed_again() {
+    fn a_stored_unsigned_cover_becomes_its_target() {
         let stored =
-            "http://10.0.0.1:7091/cors-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&id=Al%20bum&v=7";
-        let signed = resign_proxied_cover(stored);
+            "http://10.0.0.1:7091/cors-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&id=x&v=7";
+        assert_eq!(stored_cover(stored), "https://example.com/a.jpg");
+        let forged = format!("{stored}&sig=0000000000000000");
+        assert_eq!(stored_cover(&forged), "https://example.com/a.jpg");
+        let signed = proxied_cover_url("http://10.0.0.1:7091", "https://example.com/a.jpg", "x");
+        assert_eq!(stored_cover(&signed), signed);
+        assert_eq!(stored_cover("https://cdn/x.png"), "https://cdn/x.png");
+        assert_eq!(stored_cover(""), "");
+    }
+
+    /// Metadata that names our relay with a forged target must not get a signature for that
+    /// target: the whole URL is proxied (and signed) as an ordinary cover instead.
+    #[test]
+    fn a_forged_relay_cover_from_metadata_is_not_signed_for_its_target() {
+        let forged = "http://x/cors-proxy?url=http%3A%2F%2F127.0.0.1%2Fapi%2Flogs&id=x";
+        let mut state = PlayerState::idle(Playerid(1));
+        state.cover_url = forged.into();
+        apply_cover_proxy(&mut state, Some("http://10.0.0.1:7091"));
+        assert!(!state
+            .cover_url
+            .contains(&crate::proxy_sign::sign("http://127.0.0.1/api/logs")));
         assert_eq!(
-            signed,
-            format!(
-                "{}&v=7",
-                proxied_cover_url(
-                    "http://10.0.0.1:7091",
-                    "https://example.com/a.jpg",
-                    "Al bum"
-                )
-            )
+            state.cover_url,
+            proxied_cover_url("http://10.0.0.1:7091", forged, "x")
         );
-        assert_eq!(resign_proxied_cover(&signed), signed, "already signed");
-        let forged = stored.replace("&v=7", "&sig=0000000000000000");
-        assert!(resign_proxied_cover(&forged)
-            .contains(&crate::proxy_sign::sign("https://example.com/a.jpg")));
-        assert_eq!(
-            resign_proxied_cover("https://cdn/x.png"),
-            "https://cdn/x.png"
-        );
-        assert_eq!(resign_proxied_cover(""), "");
     }
 }

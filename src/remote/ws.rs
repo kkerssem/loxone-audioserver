@@ -347,6 +347,11 @@ async fn relay(
     if let Some(headers) = response_builder.headers_mut() {
         *headers = reqwest_response.headers().clone();
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().unwrap());
+        // Upstream content is shown on this origin (where /admin also lives): never as a
+        // page that runs script, and never with the upstream's cookies.
+        headers.remove(header::SET_COOKIE);
+        headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
+        headers.insert(header::CONTENT_SECURITY_POLICY, "sandbox".parse().unwrap());
         if !headers.contains_key(header::CONTENT_TYPE) {
             if let Some(ct) = guess_image_content_type(&query.url) {
                 headers.insert(header::CONTENT_TYPE, ct.parse().unwrap());
@@ -805,6 +810,8 @@ mod tests {
         let cover = crate::zone_enrich::proxied_cover_url(&base, &station, "cover");
         let plain = reqwest::get(cover).await.unwrap();
         assert_eq!(plain.headers()["content-type"], "application/ogg");
+        assert_eq!(plain.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(plain.headers()["content-security-policy"], "sandbox");
         assert!(plain.bytes().await.unwrap().starts_with(b"OggS"));
     }
 

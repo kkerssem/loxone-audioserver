@@ -57,9 +57,47 @@ pub fn is_ip_host(value: &str) -> bool {
     header_host(value).parse::<IpAddr>().is_ok()
 }
 
+/// Whether a `Host` or `Origin` names a LAN address: private, loopback or link-local (IPv4),
+/// or loopback, unique-local or link-local (IPv6). A public address is a page on the internet.
+pub fn is_lan_ip_host(value: &str) -> bool {
+    match header_host(value).parse::<IpAddr>() {
+        Ok(IpAddr::V4(ip)) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        Ok(IpAddr::V6(ip)) => {
+            let first = ip.segments()[0];
+            ip.is_loopback() || (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+        Err(_) => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_addresses_are_recognised() {
+        for lan in [
+            "http://192.168.1.77",
+            "http://10.0.0.2:7095",
+            "172.16.4.1",
+            "127.0.0.1",
+            "169.254.1.1",
+            "[fd00::1]:80",
+            "[fe80::1]",
+            "[::1]",
+        ] {
+            assert!(is_lan_ip_host(lan), "{lan}");
+        }
+        for other in [
+            "http://203.0.113.5",
+            "8.8.8.8",
+            "[2001:db8::1]",
+            "audioserver",
+            "null",
+        ] {
+            assert!(!is_lan_ip_host(other), "{other}");
+        }
+    }
 
     #[test]
     fn header_hosts_drop_scheme_port_and_brackets() {
