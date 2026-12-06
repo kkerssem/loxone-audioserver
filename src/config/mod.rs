@@ -73,7 +73,7 @@ static CACHE: LazyLock<RwLock<AudioserverConfigFile>> =
 /// from. It stands for the file, which is no longer read back on every update.
 static COMMITTED_PLAYERS: Mutex<Option<Vec<PlayerMapping>>> = Mutex::new(None);
 
-/// Set once [`spawn_flusher`] runs: [`AudioserverConfigFile::update_deferred`] then only marks
+/// Set once [`AudioserverConfigFile::spawn_flusher`] runs: [`AudioserverConfigFile::update_deferred`] then only marks
 /// the config changed.
 static DEFERRED: AtomicBool = AtomicBool::new(false);
 /// The cache holds changes not yet written.

@@ -202,12 +202,14 @@ impl ZoneRegistry {
                 level,
                 muted,
             } => {
-                // Create the entry before persisting: a new entry starts from the stored volume,
-                // so creating it afterwards would already hold the new level and look unchanged.
-                self.ensure_entry(player_id);
-                let _ = zone_volume::set(player_id, level, muted);
+                // The caller persists the level (`zone_volume::set`) after this: the registry does
+                // no I/O. The shown volume is what `zone_volume::display_volume` would give.
+                let vol = if muted {
+                    0.0
+                } else {
+                    f32::from(level.min(100))
+                };
                 let entry = self.ensure_entry(player_id);
-                let vol = zone_volume::display_volume(player_id);
                 if (entry.state.volume - vol).abs() < f32::EPSILON {
                     return ApplyOutcome::Unchanged;
                 }
@@ -648,8 +650,6 @@ mod tests {
 
     #[test]
     fn volume_change_publishes() {
-        use crate::config::AudioserverConfigFile;
-
         let (tx, mut rx) = broadcast::channel(8);
         let mut reg = ZoneRegistry::new();
         reg.commit_state(
@@ -659,16 +659,11 @@ mod tests {
         let snapshot = reg.snapshot(Playerid(1));
         fanout(&mut reg, snapshot, &tx);
         let _ = recv_state(&mut rx);
-        // `SetVolume` persists through zone_volume, so it must hold the config test lock too.
-        let (outcome, published) =
-            AudioserverConfigFile::with_test_cache(AudioserverConfigFile::default(), || {
-                let _ = crate::zone_volume::set_level(Playerid(1), 80);
-                reg.apply_for_publish(ZoneUpdate::SetVolume {
-                    player_id: Playerid(1),
-                    level: 80,
-                    muted: false,
-                })
-            });
+        let (outcome, published) = reg.apply_for_publish(ZoneUpdate::SetVolume {
+            player_id: Playerid(1),
+            level: 80,
+            muted: false,
+        });
         assert_eq!(outcome, ApplyOutcome::Changed);
         let published = published.expect("volume fan-out");
         let _ = tx.send(IoEvent::State(published.clone().into()));

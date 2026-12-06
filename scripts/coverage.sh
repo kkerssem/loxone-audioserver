@@ -9,13 +9,13 @@ if ! command -v cargo-llvm-cov >/dev/null 2>&1; then
   exit 1
 fi
 
-IGNORE='(tests/|main\.rs|remote/ws\.rs|cast/discovery\.rs|cast/session\.rs|tls\.rs|coordinator/transport\.rs|coordinator/cast\.rs|coordinator/browse\.rs|coordinator/config\.rs|coordinator/status\.rs|cast/manager\.rs|remote/mod\.rs|remote/handlers/|miniserver/mod\.rs|miniserver/ws\.rs|mdns_browse\.rs|discovery/mdns\.rs|radio/tunein_|radio/audiopath\.rs|radio/custom_streams\.rs)'
+IGNORE='(tests/|main\.rs|remote/ws\.rs|cast/discovery\.rs|cast/session\.rs|tls\.rs|coordinator/transport\.rs|coordinator/cast\.rs|coordinator/browse\.rs|coordinator/config\.rs|coordinator/status\.rs|cast/manager\.rs|remote/mod\.rs|remote/handlers/|miniserver/mod\.rs|miniserver/ws\.rs|mdns_browse\.rs|discovery/mdns\.rs|radio/tunein_|radio/audiopath\.rs|radio/custom_streams\.rs|upnp/ssdp\.rs)'
 
 LCOV="${ROOT}/target/llvm-cov/lcov.info"
 COBERTURA="${ROOT}/target/llvm-cov/cobertura.xml"
 mkdir -p target/llvm-cov
 
-cargo llvm-cov --features miniserver --lcov \
+cargo llvm-cov --lcov \
   --ignore-filename-regex "$IGNORE" \
   --output-path "$LCOV"
 

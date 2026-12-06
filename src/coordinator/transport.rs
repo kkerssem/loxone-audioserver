@@ -181,6 +181,10 @@ pub(crate) async fn handle_transport(
             },
             events,
         );
+        // Persisted here, not in the registry, which stays free of I/O.
+        if let Err(e) = zone_volume::set(playerid, level, false) {
+            warn!(player_id = playerid.0, error = %e, "failed to persist zone volume");
+        }
         return Ok(());
     }
 

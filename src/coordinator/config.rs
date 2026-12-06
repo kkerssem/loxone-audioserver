@@ -2,7 +2,6 @@ use crate::{
     config::AudioserverConfigFile,
     config::{self as persisted, ZoneConfig},
     loxone_config::{apply_player_names, audioserver_config, extract_channel_ids, extract_zones},
-    player_state::set_loxone_runtime_volumes,
     zone_volume,
 };
 use tracing::warn;
@@ -77,14 +76,6 @@ pub(crate) async fn handle_loxone_volumes(
     runtime: &mut LoxoneRuntimeState,
 ) {
     runtime.volumes = vols.to_vec();
-    set_loxone_runtime_volumes(
-        vols.iter()
-            .filter_map(|v| {
-                v.fixed_default_percent()
-                    .map(|pct| (v.playerid, f32::from(pct)))
-            })
-            .collect(),
-    );
     if let Err(e) = zone_volume::apply_loxone_volume_presets(vols) {
         warn!(error = %e, "failed to persist Loxone volume presets");
     }

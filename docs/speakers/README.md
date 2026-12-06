@@ -4,7 +4,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 
 | Speakers | API | Page | Backend |
 |----------|-----|------|---------|
-| KEF W2 (LS60 Wireless, LSX II, LS50 Wireless II), Naim Mu-so 2nd gen | StreamUnlimited, HTTP port 80 | [streamunlimited.md](streamunlimited.md) | `kef_stream800`, `naim_stream800` in [`stream800.rs`](../../src/speaker/stream800.rs) |
+| KEF W2 (LS60 Wireless, LSX II, LS50 Wireless II), Naim Mu-so 2nd gen | StreamUnlimited, HTTP port 80 | [streamunlimited.md](streamunlimited.md) | `kef_stream800`, `naim_stream800` in [`stream800/`](../../src/speaker/stream800/) |
 | Naim Mu-so 2nd gen | Naim REST, HTTP port 15081 | [naim.md](naim.md) | `naim_stream800` |
 | Bang & Olufsen BeoLink / ASE (Beoplay M3, A6, M5, A9 2nd gen) | BeoNetRemote, HTTP port 8080 | [beo.md](beo.md) | `beo` in [`beo.rs`](../../src/speaker/beo.rs) |
 | KEF first generation (LSX, LS50 Wireless) | Binary protocol on TCP 50001, UPnP MediaRenderer on 8080 | [kef-legacy.md](kef-legacy.md) | `kef_legacy` in [`kef_legacy.rs`](../../src/speaker/kef_legacy.rs) |

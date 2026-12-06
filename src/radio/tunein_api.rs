@@ -12,12 +12,7 @@ const BASE: &str = "https://opml.radiotime.com";
 static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 fn client() -> &'static reqwest::Client {
-    CLIENT.get_or_init(|| {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(5))
-            .build()
-            .expect("tunein reqwest client")
-    })
+    CLIENT.get_or_init(|| crate::net_util::http_client(Duration::from_secs(5)))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

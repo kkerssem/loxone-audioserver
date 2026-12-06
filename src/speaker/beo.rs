@@ -204,11 +204,7 @@ fn mode_from(state: &str) -> Option<Mode> {
 }
 
 fn text(value: &Value, pointer: &str) -> String {
-    value
-        .pointer(pointer)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string()
+    crate::net_util::json_str(value, pointer).to_string()
 }
 
 /// First image URL, preferring a large one.
@@ -429,10 +425,7 @@ impl Beo {
         let host = crate::upnp::ssdp::url_host(&base)
             .unwrap_or_default()
             .to_string();
-        let http = reqwest::Client::builder()
-            .timeout(COMMAND_TIMEOUT)
-            .build()
-            .unwrap_or_default();
+        let http = crate::net_util::http_client(COMMAND_TIMEOUT);
         Self {
             base,
             http,
@@ -525,10 +518,11 @@ fn feed_retry(failed: u32) -> Duration {
 
 /// Keep `shared` up to date from the notification feed, reconnecting until the backend is gone.
 async fn run_feed(base: String, shared: std::sync::Weak<Mutex<Shared>>) {
+    // No overall timeout: the feed is a long poll. Its silence is caught by `FEED_IDLE`.
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .build()
-        .unwrap_or_default();
+        .expect("http client");
     // Connects in a row that failed: each one doubles the wait before the next.
     let mut failed: u32 = 0;
     loop {

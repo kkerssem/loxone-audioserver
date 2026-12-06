@@ -70,6 +70,23 @@ pub fn is_lan_ip_host(value: &str) -> bool {
     }
 }
 
+/// An HTTP client whose every request times out after `timeout`. Building fails only when the
+/// TLS backend cannot start, as `reqwest::Client::new` would.
+pub fn http_client(timeout: std::time::Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(timeout)
+        .build()
+        .expect("http client")
+}
+
+/// The string at JSON `pointer`, or `""`.
+pub fn json_str<'a>(value: &'a serde_json::Value, pointer: &str) -> &'a str {
+    value
+        .pointer(pointer)
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

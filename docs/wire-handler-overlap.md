@@ -26,6 +26,22 @@ See also [traffic-paths.md](traffic-paths.md) and [architecture.md](architecture
 | `playername`, `playeropts`, `volumes`, `groupopts`, `speakertype` | Not on 7091 router | Base64 `{data}` → `IoCommand` → reply | **Yes** — `loxone_wire` helpers |
 | `getconfig`, `setconfig`, `ready`, secure pairing | Not on 7091 | 7095 handshake only | Miniserver-only |
 
+## WebSocket connection loops
+
+[`remote/ws.rs`](../src/remote/ws.rs) (7091) and [`miniserver/ws.rs`](../src/miniserver/ws.rs) (7095) each run their own `select!` loop over the socket and the `IoEvent` broadcast. They look alike but are kept apart on purpose:
+
+| Concern | 7091 | 7095 |
+|---------|------|------|
+| Upgrade check | None | `Origin` must be a LAN IP or absent |
+| Greeting and bootstrap | Session token, then connect `audio_event`s | Miniserver greeting, then connect `audio_event`s |
+| Commands | Queued to a per-connection worker, answers through `async_outbound` | Answered inline (config handshake is strictly request/response) |
+| `IoEvent::HardwareState` | Ignored | Sent (`hw_event` heartbeats) |
+| `IoEvent::ConfigUpdated` | Ignored | Ignored |
+| `audio_event`, `customurl_changed_event`, room favourites, services | Sent (`StateEvent::wire`, shared formatters) | Sent (same) |
+| Lag resync | `resync_connect_audio_events` | `resync_connect_audio_events` |
+
+What both send is built once and shared: the `audio_event` frame (`StateEvent`), the `format_*_event` helpers and the connect bootstrap. A change to what a client receives for an event belongs there, not in one loop.
+
 ## When adding a new wire command
 
 1. Check this table and [ui-wire-commands.json](ui-wire-commands.json).

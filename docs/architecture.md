@@ -6,12 +6,14 @@ High-level overview of **loxone-audioserver**: what it does, which components it
 
 This repository implements a software **Loxone Audioserver**. It speaks the Loxone Audioserver protocol to Loxone Config, the Miniserver and the Loxone App, and maps each Loxone audio zone to a playback backend on the LAN:
 
-- **Google Cast** — TuneIn and custom radio started from the Loxone App ([radio-cast.md](radio-cast.md)).
-- **Speaker control backends** — local APIs of KEF and Naim speakers for play/pause, volume, power and now-playing. Content is chosen in each speaker's own app. Implemented for the KEF W2 platform and Naim Mu-so 2nd gen ([`speaker/stream800.rs`](../src/speaker/stream800.rs)); first-generation KEF is not yet.
+- **Speaker control backends** — local APIs of the speakers for play/pause, volume, power and now-playing: the KEF W2 platform and Naim Mu-so 2nd gen ([`speaker/stream800/`](../src/speaker/stream800/)), first-generation KEF (LSX, [`speaker/kef_legacy.rs`](../src/speaker/kef_legacy.rs)) and B&O BeoLink (Beoplay M3, [`speaker/beo.rs`](../src/speaker/beo.rs)).
+- **Radio on the speaker** — TuneIn and custom radio started from the Loxone App play on the zone's speaker through its UPnP renderer ([`upnp/`](../src/upnp/)), through the audioserver's relay when the renderer needs it.
+- **Google Cast** — radio for zones without a speaker, the fallback when a speaker cannot play a station, and voice messages ([radio-cast.md](radio-cast.md)).
+- **Qobuz through the speaker** — browse and play via a Naim or KEF that has Qobuz, shown in the App as a virtual Spotify account ([`qobuz.rs`](../src/qobuz.rs)).
 
 The Qobuz Connect controller that earlier versions used was removed in November 2026 after its upstream crates disappeared; it remains in git history.
 
-The binary runs as a single **daemon** (`loxone-audioserver --serial … --name …`): LAN discovery, Miniserver pairing (7095), Web UI (7091) and the coordinator.
+The binary runs as a single **daemon** (`loxone-audioserver --serial … --name …`): LAN discovery, Miniserver pairing (7095), Web UI (7091), the admin page (port 80 and `/admin/` on 7091, [admin.md](admin.md)) and the coordinator.
 
 ## Zones and players
 
@@ -78,9 +80,14 @@ flowchart TB
 | Zone enrich | [`zone_enrich.rs`](../src/zone_enrich.rs) | Cover proxy, Loxone envelope |
 | Connect bootstrap | [`connect_bootstrap.rs`](../src/connect_bootstrap.rs) | Snapshots for newly connected clients and lag resync |
 | Zone transport | [`zone_transport.rs`](../src/zone_transport.rs) | Route parsing for play/pause/volume/seek on 7091 and 7095 |
-| Cast | [`cast/`](../src/cast/) | Cast discovery, radio session, remote volume/transport mirroring |
+| Cast | [`cast/`](../src/cast/) | Cast discovery, radio session, remote volume/transport mirroring, voice message playback |
 | Radio | [`radio/`](../src/radio/) | TuneIn API, custom streams, radio audiopaths |
-| Speaker control | [`speaker/`](../src/speaker/) | `SpeakerBackend` trait, mDNS discovery, zone binding, polling manager, status → `PlayerState` mapper |
+| Speaker control | [`speaker/`](../src/speaker/) | `SpeakerBackend` trait, mDNS discovery, zone binding, polling manager, status → `PlayerState` mapper; backends for StreamUnlimited (KEF W2, Naim), KEF LSX and B&O |
+| UPnP renderers | [`upnp/`](../src/upnp/) | SOAP client, DIDL, SSDP lookup, `UpnpRadio` and the stream relay rules |
+| Relay | [`remote/ws.rs`](../src/remote/ws.rs), [`proxy_sign.rs`](../src/proxy_sign.rs), [`ogg_flac.rs`](../src/ogg_flac.rs) | `/cors-proxy` for covers and speaker streams; only URLs the audioserver signed |
+| Qobuz | [`qobuz.rs`](../src/qobuz.rs), [`coordinator/qobuz.rs`](../src/coordinator/qobuz.rs) | Virtual Spotify account; browse and play through the speaker |
+| Voice messages | [`voice_upload.rs`](../src/voice_upload.rs), [`coordinator/voice.rs`](../src/coordinator/voice.rs) | Recorded messages from the App, cast once per zone |
+| Admin page | [`admin/`](../src/admin/) | Status, zone ↔ speaker/Cast binding, network, logs, restart and reset |
 | Persisted config | [`config/`](../src/config/) | `audioserver-config.json`, wire CRC, zone mapping sync |
 | Player state | [`player_state.rs`](../src/player_state.rs) | Loxone wire shape for now-playing / idle |
 | Wire response | [`wire_response.rs`](../src/wire_response.rs) | Consistent `*_result` JSON envelope |
@@ -100,9 +107,9 @@ Only the coordinator task writes the registry, and producers publish only throug
 
 ### Speaker binding
 
-1. Speaker discovery browses `_sues800device._tcp` (KEF / Naim on StreamUnlimited) and `_airplay._tcp` (first-gen KEF, confirmed via TCP 50001) every 60 s. The coordinator **remembers** every speaker seen ([`discovery::remember`](../src/speaker/discovery.rs)): a speaker missing from one browse stays bound, and a failed browse changes nothing. A speaker that is really gone is reported by its zone's poll loop as unreachable.
+1. Speaker discovery browses `_sues800device._tcp` (KEF / Naim on StreamUnlimited), `_airplay._tcp` (first-gen KEF, confirmed via TCP 50001) and `_beocore._tcp` (B&O) every 60 s. The coordinator **remembers** every speaker seen ([`discovery::remember`](../src/speaker/discovery.rs)): a speaker missing from one browse stays bound, and a failed browse changes nothing. A speaker that is really gone is reported by its zone's poll loop as unreachable.
 2. [`speaker/binding.rs`](../src/speaker/binding.rs) auto-binds zones whose Loxone name equals a speaker name (persisting `speaker_id`), then resolves each zone's `speaker_id` / `speaker_host` / `speaker_kind` to an address and API. Rows that can never bind as written (manual host without a valid kind) are logged as `speaker binding misconfigured`.
-3. [`SpeakerManager`](../src/speaker/manager.rs) runs one task per bound zone. It polls the speaker (1 s while playing, 5 s otherwise, 300 ms for 4 s after a command), reports changes, and executes queued transport commands **in order**, so the coordinator only enqueues and a slow speaker never blocks other zones. After a power-on it waits until the speaker reports on before the next command (e.g. Play). Three failed polls mark the zone unreachable.
+3. [`SpeakerManager`](../src/speaker/manager.rs) runs one task per bound zone. It polls the speaker (1 s while playing, 5 s otherwise, 300 ms for 4 s after a command), reports changes, and executes queued transport commands **in order**, so the coordinator only enqueues and a slow speaker never blocks other zones. After a power-on it waits until the speaker reports on before the next command (e.g. Play). Three failed polls mark the zone unreachable; it is then polled less often, backing off to once a minute, except right after a command.
 4. While a Cast radio session owns a zone, speaker statuses (including volume) are skipped. When the session ends, the coordinator calls `SpeakerManager::refresh`, which re-publishes the speaker's current status.
 5. Binding re-runs when the known speaker list changes, and on `setconfig` and `playername`.
 
@@ -110,17 +117,25 @@ Only the coordinator task writes the registry, and producers publish only throug
 
 ### Radio play flow
 
+A zone with a speaker plays the station on the speaker; a zone without one, or whose speaker cannot play the station, plays it through Cast ([radio-cast.md](radio-cast.md)).
+
 ```mermaid
 sequenceDiagram
     participant UI as Loxone_UI
     participant Adapter as remote_7091_or_miniserver_7095
     participant ZC as coordinator
+    participant Zone as speaker_zone_task
     participant Cast as cast_manager
 
     UI->>Adapter: audio/1/serviceplay/radio/nouser/tunein:station:…
     Adapter->>ZC: IoCommand::Play
-    ZC->>Cast: play_radio
-    Cast-->>ZC: PlayerState
+    alt zone has a speaker
+        ZC->>Zone: PlayStation (UPnP renderer)
+        Zone-->>ZC: status, or RadioFailed
+        ZC->>Cast: play_radio (on RadioFailed, with a cast_device_id)
+    else Cast only
+        ZC->>Cast: play_radio
+    end
     ZC-->>Adapter: IoEvent::State
     Adapter-->>UI: audio_event
 ```
@@ -129,10 +144,11 @@ sequenceDiagram
 
 | File | Purpose |
 |------|---------|
-| `audioserver-config.json` | Loxone `setconfig` snapshot and CRC; `players[]` with zone mappings, volume presets, room favorites |
+| `audioserver-config.json` | Loxone `setconfig` snapshot and CRC; `players[]` with zone mappings, volume presets, room favorites. Written through a temporary file and a rename; volume and last-played changes are batched (at most every 2 s) |
 | `recents/{playerid}.json` | Per-zone recents for the Loxone UI |
 | `custom-radios.json`, `custom-radio-covers/` | Custom radio stations |
-| `private.pem` | Secure pairing key for 7095 (via [`app_config`](../src/app_config.rs)) |
+| `private.pem` | Secure pairing key for 7095 (via [`app_config`](../src/app_config.rs)); also keys the relay URL signatures |
+| `voice-uploads/` | Voice messages recorded in the App, kept for an hour |
 
 **Authentication model:** **7095** Miniserver pairing uses JWT/RSA in [`secure_session.rs`](../src/miniserver/secure_session.rs); **7091** `secure/authenticate` is an intentional bootstrap stub in [`handlers/secure.rs`](../src/remote/handlers/secure.rs).
 
@@ -142,7 +158,7 @@ Set `LOXONE_AUDIT=1` to append `port<TAB>command` lines to `command-audit.log`. 
 
 ## Out of scope / known gaps
 
-- Streaming-service browse in the Loxone UI — `getservices` is empty; music is started from speaker apps
+- Streaming services other than Qobuz through the speaker — other music is started from the speaker apps
 - Queue panel — `getqueue` answers an empty queue
 - NAS / local library / LMS playlists — not implemented ([web-ui-protocol.md](web-ui-protocol.md))
 - TLS on 7095 — not implemented

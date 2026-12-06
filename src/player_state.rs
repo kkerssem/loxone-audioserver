@@ -1,7 +1,5 @@
 //! Loxone Audioserver player status (shared by the 7091 remote and 7095 Miniserver APIs).
 
-use std::sync::{OnceLock, RwLock};
-
 use serde::{Serialize, Serializer};
 use serde_json::Value as JsonValue;
 
@@ -217,35 +215,9 @@ impl PlayerState {
     }
 }
 
-static RUNTIME_VOLUMES: OnceLock<RwLock<Vec<(usize, f32)>>> = OnceLock::new();
-
-fn runtime_volumes() -> &'static RwLock<Vec<(usize, f32)>> {
-    RUNTIME_VOLUMES.get_or_init(|| RwLock::new(Vec::new()))
-}
-
-/// Updated when the Miniserver sends `audio/cfg/volumes` during pairing/runtime.
-#[cfg(feature = "miniserver")]
-pub fn set_loxone_runtime_volumes(volumes: Vec<(usize, f32)>) {
-    if let Ok(mut guard) = runtime_volumes().write() {
-        *guard = volumes;
-    }
-}
-
 /// Default zone volume for Loxone UI shells (persisted in audioserver-config.json).
 pub fn loxone_default_volume(playerid: Playerid) -> Option<f32> {
-    #[cfg(feature = "miniserver")]
-    {
-        Some(crate::zone_volume::display_volume(playerid))
-    }
-    #[cfg(not(feature = "miniserver"))]
-    {
-        runtime_volumes()
-            .read()
-            .ok()?
-            .iter()
-            .find(|(id, _)| *id == playerid.0)
-            .map(|(_, vol)| *vol)
-    }
+    Some(crate::zone_volume::display_volume(playerid))
 }
 
 /// Apply protocol defaults (players, name, volume) after building playback state.
@@ -275,7 +247,6 @@ pub fn player_state_for_protocol(
 }
 
 /// Idle state pushed immediately after a 7091 WebSocket connect (no `players` in JSON).
-#[cfg(feature = "miniserver")]
 pub fn connected_idle_state(
     playerid: Playerid,
     zone_name: Option<&str>,
@@ -287,7 +258,6 @@ pub fn connected_idle_state(
 }
 
 /// Idle zone state for 7095 Miniserver `audio_event` ([trace-7095.txt](reference/loxone-ui/trace-7095.txt)).
-#[cfg(feature = "miniserver")]
 pub fn miniserver_idle_state(
     playerid: Playerid,
     zone_name: Option<&str>,
@@ -323,9 +293,8 @@ mod tests {
         assert_eq!(state.zone_type, 3);
     }
 
-    #[cfg(feature = "miniserver")]
     #[test]
-    fn runtime_volumes_used_for_default_volume() {
+    fn default_volume_comes_from_the_stored_zone_volume() {
         use crate::config::{AudioserverConfigFile, PlayerMapping, ZoneConfig};
         let audioserver = ZoneConfig {
             players: vec![PlayerMapping {
@@ -345,7 +314,6 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "miniserver")]
     #[test]
     fn player_state_for_protocol_idle_shape() {
         use crate::config::{AudioserverConfigFile, PlayerMapping, ZoneConfig};
@@ -382,7 +350,6 @@ mod tests {
         assert_eq!(value.get("station"), Some(&json!("")));
     }
 
-    #[cfg(feature = "miniserver")]
     #[test]
     fn connected_idle_omits_players() {
         let state = connected_idle_state(Playerid(1), Some("Room"), "504F94FF1BB3");
@@ -390,7 +357,6 @@ mod tests {
         assert!(value.get("players").is_none());
     }
 
-    #[cfg(feature = "miniserver")]
     #[test]
     fn miniserver_idle_includes_sync_fields() {
         let state = miniserver_idle_state(
