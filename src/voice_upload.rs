@@ -24,6 +24,14 @@ pub const MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 /// were never played (or left behind by a restart) do not pile up. The PUT is unauthenticated.
 const MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
+/// Most bytes kept in [`UPLOAD_DIR`] at once (uploads and messages not yet pruned). The PUT
+/// is unauthenticated, so without a cap any LAN host could fill the disk with names it makes up.
+const MAX_DIR_BYTES: u64 = if cfg!(test) {
+    1024 * 1024
+} else {
+    100 * 1024 * 1024
+};
+
 /// Bytes read from a message file to find its length (the RIFF header with `fmt ` and the
 /// start of `data`); the audio itself is not read.
 const HEADER_BYTES: usize = 4096;
@@ -73,6 +81,12 @@ pub async fn store(dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf> {
         .with_context(|| format!("create {}", dir.display()))?;
     prune(dir, MAX_AGE).await;
     let path = dir.join(&file_name);
+    // An upload under the same name replaces the earlier one, so its bytes are not counted.
+    let replaced = tokio::fs::metadata(&path).await.map_or(0, |m| m.len());
+    let kept = dir_bytes(dir).await.saturating_sub(replaced);
+    if kept + body.len() as u64 > MAX_DIR_BYTES {
+        bail!("upload directory full ({kept} bytes kept)");
+    }
     let partial = dir.join(format!(".{file_name}.{}.part", unique_suffix()));
     if let Err(e) = tokio::fs::write(&partial, body).await {
         let _ = tokio::fs::remove_file(&partial).await;
@@ -82,6 +96,22 @@ pub async fn store(dir: &Path, name: &str, body: &[u8]) -> Result<PathBuf> {
         .await
         .with_context(|| format!("rename to {}", path.display()))?;
     Ok(path)
+}
+
+/// Bytes of the files in `dir` (best effort).
+async fn dir_bytes(dir: &Path) -> u64 {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return 0;
+    };
+    let mut total = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if let Ok(meta) = entry.metadata().await {
+            if meta.is_file() {
+                total += meta.len();
+            }
+        }
+    }
+    total
 }
 
 /// Delete files in `dir` last modified more than `max_age` ago (best effort).
@@ -274,6 +304,19 @@ mod tests {
         assert_eq!(message_volume(10, Some(20)), 20);
         assert_eq!(message_volume(36, Some(20)), 36);
         assert_eq!(message_volume(15, None), 15);
+    }
+
+    #[tokio::test]
+    async fn uploads_stop_when_the_directory_is_full() {
+        let dir =
+            std::env::temp_dir().join(format!("loxone-voice-full-test-{}", std::process::id()));
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+        let body = vec![0u8; 600 * 1024];
+        store(&dir, "a.wav", &body).await.unwrap();
+        assert!(store(&dir, "b.wav", &body).await.is_err(), "over the cap");
+        // The same name replaces its earlier upload, so it still fits.
+        store(&dir, "a.wav", &body).await.unwrap();
+        let _ = tokio::fs::remove_dir_all(&dir).await;
     }
 
     #[tokio::test]

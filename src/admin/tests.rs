@@ -165,6 +165,57 @@ async fn a_password_protects_every_route() {
     assert_eq!(response.status(), 200);
 }
 
+#[test]
+fn the_page_answers_to_lan_names_only() {
+    let config = app_config();
+    for host in [
+        "192.168.1.20",
+        "192.168.1.20:7091",
+        "[fe80::1]:80",
+        "audioserver",
+        "audioserver.local:80",
+        "speakers.home.arpa",
+        "localhost:8080",
+    ] {
+        assert!(allowed_host(host, &config), "{host}");
+    }
+    for host in ["rebind.example.com", "evil.example:80", ""] {
+        assert!(!allowed_host(host, &config), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn other_sites_and_names_are_refused() {
+    let base = with_fake_coordinator(Settings::default(), |_| {}).await;
+    let client = reqwest::Client::new();
+    // A page that rebound its name to this address.
+    let rebound = client
+        .get(format!("{base}/api/status"))
+        .header(header::HOST, "rebind.example.com")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rebound.status(), 403);
+    // A change sent from another site's page.
+    let cross_site = client
+        .post(format!("{base}/api/factory-reset"))
+        .header(header::ORIGIN, "http://192.168.1.66")
+        .json(&json!({"confirm": true}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cross_site.status(), 403);
+    // Its own page: let through (and refused for the missing confirmation).
+    let own = client
+        .post(format!("{base}/api/factory-reset"))
+        .header(header::ORIGIN, base.as_str())
+        .json(&json!({}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(own.status(), 400);
+}
+
 #[tokio::test]
 async fn a_zone_change_goes_to_the_coordinator() {
     let (seen_tx, seen_rx) = oneshot::channel();

@@ -20,7 +20,7 @@ How it works:
 4. The speaker's own status shows the stream as UPnP with the title we sent (StreamUnlimited `serviceID: UPnP`, B&O source `dlna:…`). The backend recognises it by that title and adds the station (live, its audiopath), so it is kept as the zone's last played station and as a room favorite.
 5. Pause stops the stream (live radio has no pause), and play starts it again. A voice message through Cast restarts it afterwards.
 
-Some renderers get the stream through the audioserver's relay on 7091 (`/cors-proxy/stream?url=…`, one parameter, HTTP/1.0 without chunking, Ogg FLAC repackaged as FLAC):
+Some renderers get the stream through the audioserver's relay on 7091 (`/cors-proxy/stream/<signature>?url=…`, one parameter, HTTP/1.0 without chunking, Ogg FLAC repackaged as FLAC):
 
 | Speaker | Relayed | Why |
 |---------|---------|-----|

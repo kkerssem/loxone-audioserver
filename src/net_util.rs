@@ -36,9 +36,43 @@ pub fn cover_proxy_base_url(host: &str) -> String {
     format!("http://{host}:{REMOTE_HTTP_PORT}")
 }
 
+/// The host in a `Host` header (`host[:port]`) or an `Origin` (`scheme://host[:port]`),
+/// lowercase, without the port or an IPv6 address's brackets.
+pub fn header_host(value: &str) -> String {
+    let rest = value
+        .trim()
+        .split_once("://")
+        .map_or(value.trim(), |(_, rest)| rest);
+    let rest = rest.split('/').next().unwrap_or(rest);
+    let host = match rest.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or(v6),
+        None => rest.rsplit_once(':').map_or(rest, |(host, _)| host),
+    };
+    host.to_ascii_lowercase()
+}
+
+/// Whether a `Host` or `Origin` names an IP address rather than a DNS name. A web page on the
+/// internet, or one that rebinds its name to a LAN address, always has a name.
+pub fn is_ip_host(value: &str) -> bool {
+    header_host(value).parse::<IpAddr>().is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn header_hosts_drop_scheme_port_and_brackets() {
+        assert_eq!(header_host("192.168.1.10:7091"), "192.168.1.10");
+        assert_eq!(header_host("http://192.168.1.10"), "192.168.1.10");
+        assert_eq!(header_host("https://Evil.Example:8443/x"), "evil.example");
+        assert_eq!(header_host("[fe80::1]:80"), "fe80::1");
+        assert_eq!(header_host("audioserver.local"), "audioserver.local");
+        assert!(is_ip_host("http://10.0.0.2:7095"));
+        assert!(is_ip_host("[::1]:80"));
+        assert!(!is_ip_host("http://rebind.example.com"));
+        assert!(!is_ip_host("null"));
+    }
 
     #[test]
     fn cover_proxy_base_url_includes_port() {

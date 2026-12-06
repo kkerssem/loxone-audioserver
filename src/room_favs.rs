@@ -309,6 +309,10 @@ pub fn item_to_wire_json(item: &RoomFavItem) -> Value {
     // Ours, for playing it on the speaker; not part of the Loxone row.
     obj.remove("speaker_kind");
     obj.remove("speaker_media");
+    obj.insert(
+        "coverurl".into(),
+        json!(crate::zone_enrich::resign_proxied_cover(&item.coverurl)),
+    );
     if matches!(
         item.item_type.as_str(),
         "spotify_playlist" | "spotify_collection"

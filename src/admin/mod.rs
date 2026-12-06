@@ -17,7 +17,7 @@ use std::{
 
 use axum::{
     extract::{Path as UrlPath, Query, Request, State},
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{get, post, put},
@@ -33,6 +33,7 @@ use tracing::{error, info, warn};
 use crate::{
     app_config::AppConfig,
     config::{AudioserverConfigFile, Keep, ZoneBinding, ZoneConfig},
+    net_util::{header_host, is_ip_host},
     remote::IoCommand,
 };
 
@@ -139,6 +140,10 @@ fn router_with<S>(
         .route("/api/unpair", post(unpair))
         .route("/api/factory-reset", post(factory_reset))
         .layer(middleware::from_fn_with_state(state.clone(), require_login))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            same_site_only,
+        ))
         .with_state(state)
 }
 
@@ -153,6 +158,9 @@ pub(crate) async fn start(port: u16, app_config: AppConfig, from_api: mpsc::Send
         }
     };
     info!(port, api = "admin", "admin page listening");
+    if settings().password.is_none() {
+        warn!(port, api = "admin", "admin page has no password; anyone on the LAN can reset the audioserver (set AUDIOSERVER_ADMIN_PASSWORD)");
+    }
     let app: Router = router(app_config, from_api);
     if let Err(e) = axum::serve(listener, app).await {
         error!(port, api = "admin", error = %e, "admin page stopped");
@@ -160,6 +168,46 @@ pub(crate) async fn start(port: u16, app_config: AppConfig, from_api: mpsc::Send
 }
 
 // ---------- login ----------
+
+/// Refuses requests a web page in a LAN browser could make: one reached by an internet name
+/// (a page that rebinds its own name to this address arrives with that name in `Host`), and a
+/// change sent from another site (`Origin` not this host). Without it a page could factory
+/// reset or unpair the audioserver while the admin page has no password.
+async fn same_site_only(State(state): State<AdminState>, request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    let host = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    if !allowed_host(host, &state.app_config) {
+        warn!(api = "admin", %host, "admin page refused a request for another host name");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let reads = matches!(*request.method(), Method::GET | Method::HEAD);
+    let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+    if !reads && origin.is_some_and(|o| header_host(o) != header_host(host)) {
+        warn!(api = "admin", origin = %origin.unwrap_or_default(), "admin page refused a change from another site");
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
+/// Whether the page may be reached by this `Host`: an address, a name without dots, a
+/// local-only domain, or the configured host name or public host. An internet name is not
+/// one: only a rebinding page arrives with it.
+fn allowed_host(host: &str, app_config: &AppConfig) -> bool {
+    let name = header_host(host);
+    if name.is_empty() {
+        return false;
+    }
+    if is_ip_host(host) || !name.contains('.') {
+        return true;
+    }
+    const LOCAL_SUFFIXES: [&str; 5] = [".local", ".lan", ".home", ".internal", ".home.arpa"];
+    LOCAL_SUFFIXES.iter().any(|suffix| name.ends_with(suffix))
+        || name == header_host(&app_config.public_host)
+        || name == app_config.hostname.to_ascii_lowercase()
+}
 
 async fn require_login(State(state): State<AdminState>, request: Request, next: Next) -> Response {
     let Some(password) = state.settings.password else {

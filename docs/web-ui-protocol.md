@@ -91,13 +91,14 @@ Last path segment → `*_result`, except dynamic segments (e.g. `position/{n}` �
 The Loxone UI cannot load HTTPS cover images directly (browser CORS). When a track has cover art, `audio_event` / `status_result` set:
 
 ```text
-http://<audioserver-host>:7091/cors-proxy?url=<encoded-https-url>&id=<album>
+http://<audioserver-host>:7091/cors-proxy?url=<encoded-https-url>&id=<album>&sig=<signature>
 ```
 
 - **Host** must be this daemon’s reachable address (`AppConfig.public_host`), **not** Miniserver `config.ip` from `state.json` (that field is the Miniserver address).
 - At `serve` startup: auto-detect LAN IPv4, or override with `--public-host <host-or-ip>`.
 - HTTP handler: `GET /cors-proxy` on port **7091** (same axum server as WebSocket). Fetches the upstream URL server-side and returns bytes with `Access-Control-Allow-Origin: *`.
-- Audio streams for a KEF LSX use `GET /cors-proxy/stream?url=<encoded>` (one parameter: the LSX drops what follows a `&`): answered as HTTP/1.0 without chunking, with Ogg FLAC repackaged as plain FLAC. See [speakers/kef-legacy.md](speakers/kef-legacy.md).
+- **Signed:** the relay fetches only URLs the audioserver built. `sig` is an HMAC-SHA256 of the upstream URL (first 64 bits, hex) under a key derived from `private.pem` ([`src/proxy_sign.rs`](../src/proxy_sign.rs)); a missing or wrong signature answers `403`. Without it the relay would read any LAN or internet URL for any web page. Cover URLs stored before signing (recents, favourites) are signed again when served.
+- Audio streams for speakers use `GET /cors-proxy/stream[/beo]/<signature>?url=<encoded>` (one query parameter: the LSX drops what follows a `&`, so the signature is in the path): answered as HTTP/1.0 without chunking, with Ogg FLAC repackaged as plain FLAC. See [speakers/kef-legacy.md](speakers/kef-legacy.md).
 
 ---
 

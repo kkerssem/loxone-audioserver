@@ -4,14 +4,50 @@ use crate::loxone_config::LoxoneRuntimeState;
 use crate::player_state::{enrich_for_loxone_ui, PlayerState, Playerid};
 use crate::zone_equalizer::{bands_to_settings_string, get_bands};
 
-/// `url` through the 7091 cors-proxy at `base`; `id` names the cover (the album, or `x`).
+/// `url` through the 7091 cors-proxy at `base`, signed ([`crate::proxy_sign`]); `id` names
+/// the cover (the album, or `x`).
 pub fn proxied_cover_url(base: &str, url: &str, id: &str) -> String {
     format!(
-        "{}/cors-proxy?url={}&id={}",
+        "{}/cors-proxy?url={}&id={}&sig={}",
         base,
         urlencoding::encode(url),
-        urlencoding::encode(id)
+        urlencoding::encode(id),
+        crate::proxy_sign::sign(url)
     )
+}
+
+/// A cover URL through our cors-proxy with a valid signature: one stored before covers were
+/// signed (recents, favourites) is signed again. Any other URL is returned as it is.
+pub fn resign_proxied_cover(url: &str) -> String {
+    let Some((base, _)) = url.split_once("/cors-proxy?") else {
+        return url.to_string();
+    };
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return url.to_string();
+    };
+    let (mut target, mut id, mut sig, mut revision) = (None, None, None, None);
+    for (key, value) in parsed.query_pairs() {
+        let value = Some(value.into_owned());
+        match key.as_ref() {
+            "url" => target = value,
+            "id" => id = value,
+            "sig" => sig = value,
+            "v" => revision = value,
+            _ => {}
+        }
+    }
+    let Some(target) = target else {
+        return url.to_string();
+    };
+    if sig.is_some_and(|sig| crate::proxy_sign::verify(&target, &sig)) {
+        return url.to_string();
+    }
+    let mut signed = proxied_cover_url(base, &target, id.as_deref().unwrap_or("x"));
+    if let Some(revision) = revision {
+        signed.push_str("&v=");
+        signed.push_str(&urlencoding::encode(&revision));
+    }
+    signed
 }
 
 /// Rewrite HTTPS cover URLs through the 7091 cors-proxy when configured.
@@ -23,6 +59,7 @@ pub fn apply_cover_proxy(state: &mut PlayerState, base: Option<&str>) {
         return;
     }
     if state.cover_url.contains("/cors-proxy?") {
+        state.cover_url = resign_proxied_cover(&state.cover_url);
         return;
     }
     let id = if state.album.is_empty() {
@@ -108,7 +145,7 @@ mod tests {
         state.cover_revision = "553214760".into();
         apply_cover_proxy(&mut state, Some("http://192.168.1.50:7091"));
         assert!(
-            state.cover_url.ends_with("&id=x&v=553214760"),
+            state.cover_url.ends_with("&v=553214760"),
             "{}",
             state.cover_url
         );
@@ -124,10 +161,36 @@ mod tests {
         apply_cover_proxy(&mut state, Some("http://10.0.0.1:7091"));
         assert_eq!(state.cover_url, "");
 
-        state.cover_url =
-            "http://10.0.0.1:7091/cors-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&id=x".into();
-        let before = state.cover_url.clone();
+        let signed = proxied_cover_url("http://10.0.0.1:7091", "https://example.com/a.jpg", "x");
+        state.cover_url = signed.clone();
         apply_cover_proxy(&mut state, Some("http://192.168.1.2:7091"));
-        assert_eq!(state.cover_url, before);
+        assert_eq!(state.cover_url, signed);
+    }
+
+    #[test]
+    fn a_stored_unsigned_cover_is_signed_again() {
+        let stored =
+            "http://10.0.0.1:7091/cors-proxy?url=https%3A%2F%2Fexample.com%2Fa.jpg&id=Al%20bum&v=7";
+        let signed = resign_proxied_cover(stored);
+        assert_eq!(
+            signed,
+            format!(
+                "{}&v=7",
+                proxied_cover_url(
+                    "http://10.0.0.1:7091",
+                    "https://example.com/a.jpg",
+                    "Al bum"
+                )
+            )
+        );
+        assert_eq!(resign_proxied_cover(&signed), signed, "already signed");
+        let forged = stored.replace("&v=7", "&sig=0000000000000000");
+        assert!(resign_proxied_cover(&forged)
+            .contains(&crate::proxy_sign::sign("https://example.com/a.jpg")));
+        assert_eq!(
+            resign_proxied_cover("https://cdn/x.png"),
+            "https://cdn/x.png"
+        );
+        assert_eq!(resign_proxied_cover(""), "");
     }
 }
