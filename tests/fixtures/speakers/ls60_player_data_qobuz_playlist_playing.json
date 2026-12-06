@@ -1,0 +1,66 @@
+[
+  {
+    "status": {
+      "timeSeek": true,
+      "byteSeek": true,
+      "duration": 220986
+    },
+    "matchingMediaRoles": [],
+    "contextPath": "airable:playContext:https://1000000000.airable.io/id/qobuz/track/44396835",
+    "trackRoles": {
+      "id": "airable://qobuz/track/44396835",
+      "icon": "https://static.qobuz.com/images/covers/88/00/0060255780088_600.jpg",
+      "title": "Sunrise (Live In NYC)",
+      "containerType": "none",
+      "mediaData": {
+        "metaData": {
+          "prePlayTimeOffset": 0,
+          "artist": "Norah Jones",
+          "performer": "Norah Jones, MainArtist, Vocalist, ComposerLyricist\nTarriona 'Tank' Ball, BackgroundVocalist\nAnjelika \"Jelly\" Joseph, BackgroundVocalist\nTOM SCHICK, MixingEngineer\nJamie Landry, RecordingEngineer\nGordon Reddy, RecordingEngineer\nLee Alexander, ComposerLyricist",
+          "artistId": "airable://qobuz/artist/34525",
+          "contentPlayContextPath": "airable:playContext:https://1000000000.airable.io/id/qobuz/track/44396835",
+          "albumCoverUri": "https://static.qobuz.com/images/covers/88/00/0060255780088_600.jpg",
+          "prePlayPath": "airable:preplay\\?serviceType\\=qobuz&dataType\\=track&objectId\\=44396835",
+          "serviceID": "qobuz",
+          "albumId": "airable://qobuz/album/0060255780088",
+          "playbackStateChangePath": "airable:statechange",
+          "album": "Day Breaks",
+          "maximumRetryCount": 3
+        }
+      },
+      "type": "audio",
+      "quality": [
+        "high",
+        "lossless",
+        "hires"
+      ],
+      "path": "airable:https://1000000000.airable.io/id/qobuz/track/44396835"
+    },
+    "controls": {
+      "seekTrack": true,
+      "dislike": false,
+      "seekBytes": true,
+      "pause": true,
+      "playMode": {
+        "repeatOne": true,
+        "shuffleRepeatOne": true,
+        "repeatAll": true,
+        "shuffleRepeatAll": true,
+        "shuffle": true
+      },
+      "seekTime": true,
+      "previous": true,
+      "next_": true,
+      "like": false
+    },
+    "mediaRoles": {
+      "containerPlayable": true,
+      "type": "container",
+      "path": "airable:https://1000000000.airable.io/id/qobuz/playlist/64085790"
+    },
+    "sessionId": 1,
+    "state": "playing",
+    "error": "",
+    "streamId": 290
+  }
+]

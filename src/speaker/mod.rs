@@ -128,6 +128,10 @@ pub struct SpeakerStatus {
     /// The speaker's own path of the track that plays (StreamUnlimited `trackRoles.path`, e.g.
     /// `qobuz:/track?id=…`); `""` if it has none.
     pub track_path: String,
+    /// The Qobuz album or playlist the track plays from (StreamUnlimited `mediaRoles.path` while
+    /// it names one, e.g. `qobuz:/playlist?id=…`): its rows are the zone's queue. `""` for
+    /// anything else (a single track, Qobuz Connect, radio).
+    pub list_path: String,
     /// Repeat and shuffle; `None` when the speaker has none or did not say.
     pub play_mode: Option<PlayMode>,
 }

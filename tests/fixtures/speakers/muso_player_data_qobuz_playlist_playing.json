@@ -1,0 +1,63 @@
+[
+  {
+    "streamId": 66,
+    "ratingPath": "",
+    "status": {
+      "timeSeek": true,
+      "byteSeek": true,
+      "duration": 220986
+    },
+    "matchingMediaRoles": [],
+    "contextPath": "",
+    "controls": {
+      "seekTrack": true,
+      "pause": true,
+      "next_": true,
+      "seekBytes": true,
+      "playMode": {
+        "shuffleRepeatAll": true,
+        "repeatOne": true,
+        "shuffleRepeatOne": true,
+        "repeatAll": true,
+        "shuffle": true
+      },
+      "seekTime": true,
+      "previous": true
+    },
+    "trackRoles": {
+      "icon": "https://static.qobuz.com/images/covers/88/00/0060255780088_600.jpg",
+      "audioType": "musicTrack",
+      "persistentMetaData": false,
+      "title": "Sunrise",
+      "type": "audio",
+      "path": "qobuz:/track?id=44396835",
+      "doNotTrack": true,
+      "mediaData": {
+        "metaData": {
+          "originalTrackNumber": 16,
+          "allowSeekBytes": true,
+          "performer": "Norah Jones",
+          "prePlayTimeOffset": 0,
+          "artist": "Norah Jones",
+          "copyright": "℗ 2017 Blue Note Records",
+          "date": 1475791200,
+          "album": "Day Breaks",
+          "allowSeekTime": true,
+          "genre": "Pop",
+          "allowPause": true,
+          "contentStateChangePath": "qobuz:/stateChange?FormatRestrictedByFormatAvailability=1?format=7?id=44396835",
+          "startTime": 0,
+          "serviceID": "qobuz",
+          "composer": "Norah Jones"
+        }
+      }
+    },
+    "state": "playing",
+    "error": "",
+    "mediaRoles": {
+      "containerPlayable": true,
+      "type": "container",
+      "path": "qobuz:/playlist?id=64085790"
+    }
+  }
+]

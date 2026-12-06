@@ -18,7 +18,7 @@ use crate::{
         DiscoveredSpeaker, PlayMode, RepeatMode, SpeakerCommand, SpeakerEvent, SpeakerKind,
         SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus,
     },
-    zone_enrich::enrich_zone_state,
+    zone_enrich::{enrich_zone_state, proxied_cover_url},
     zone_registry::{ZoneRegistry, ZoneUpdate},
     zone_transport::VolumeStep,
     zone_volume,
@@ -197,9 +197,53 @@ pub(crate) fn handle_speaker_event(
             cover_proxy_base,
             events,
         ),
+        SpeakerEvent::Queue {
+            player_id,
+            list_path,
+            rows,
+        } => set_zone_queue(
+            Playerid(player_id),
+            &list_path,
+            &rows,
+            manager,
+            cover_proxy_base,
+            events,
+        ),
         // Handled by the coordinator loop, which has the Cast manager.
         SpeakerEvent::RadioFailed { .. } => {}
     }
+}
+
+/// Make the rows of the list the zone's speaker plays from its queue, tell the App the queue
+/// changed (`audio_queue_event`), and poll again so `audio_event` marks the playing row. Rows of
+/// a list the speaker no longer plays (it moved on while they were read) are dropped.
+fn set_zone_queue(
+    playerid: Playerid,
+    list_path: &str,
+    rows: &[serde_json::Value],
+    manager: &SpeakerManager,
+    cover_proxy_base: &str,
+    events: &broadcast::Sender<IoEvent>,
+) {
+    let current = manager
+        .status_for_commands(playerid.0)
+        .map(|s| s.list_path)
+        .unwrap_or_default();
+    if current != list_path {
+        debug!(
+            player_id = playerid.0,
+            "speaker list dropped: it plays another"
+        );
+        return;
+    }
+    let cover = |url: &str| proxied_cover_url(cover_proxy_base, url, "x");
+    let size = crate::zone_queue::set_list(playerid.0, list_path, rows, &cover);
+    info!(player_id = playerid.0, size, "zone queue changed");
+    let _ = events.send(IoEvent::QueueChanged {
+        playerid: playerid.0,
+        size,
+    });
+    manager.refresh(playerid.0);
 }
 
 /// Mirror a speaker poll into the zone registry. Skipped entirely while a Cast radio session
@@ -238,6 +282,13 @@ pub(crate) fn publish_speaker_status(
     }
     let mut state =
         status_to_player_state(playerid, status, kind.is_some_and(SpeakerKind::can_skip));
+    let shuffle = status.play_mode.is_some_and(|m| m.shuffle);
+    if let Some((qindex, qid)) =
+        crate::zone_queue::observe(playerid.0, &status.list_path, &status.track_path, shuffle)
+    {
+        state.qindex = qindex;
+        state.qid = Some(qid);
+    }
     if let Some(kind) = kind {
         remember_last_played(playerid, status, kind);
         if status.power == SpeakerPower::Standby {
@@ -601,6 +652,94 @@ mod tests {
                 "speaker volume must not overwrite the level set during radio"
             );
         });
+    }
+
+    #[tokio::test]
+    async fn the_list_a_speaker_plays_from_becomes_the_zone_queue() {
+        let _config = AudioserverConfigFile::lock_for_test();
+        let list = "qobuz:/playlist?id=7";
+        let playing = SpeakerStatus {
+            list_path: list.into(),
+            track_path: "qobuz:/track?id=2".into(),
+            ..playing_status()
+        };
+        let fake_speaker = FakeSpeaker::with_status(playing.clone());
+        let (tx, mut rx) = mpsc::channel(16);
+        let mut manager = SpeakerManager::with_connector(
+            tx,
+            fake::connector(&fake_speaker),
+            crate::speaker::manager::PollTiming {
+                playing: Duration::from_secs(60),
+                idle: Duration::from_secs(60),
+                after_command: Duration::from_millis(20),
+                after_command_window: Duration::from_millis(100),
+                request_timeout: Duration::from_millis(200),
+                failures_until_unreachable: 3,
+                wake_timeout: Duration::from_secs(2),
+            },
+        );
+        manager.sync(&[ZoneSpeakerTarget {
+            player_id: 2,
+            speaker_id: "naim".into(),
+            kind: SpeakerKind::NaimStream800,
+            host: "10.0.0.7".into(),
+        }]);
+        tokio::time::timeout(Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        let (events, mut event_rx) = broadcast::channel(8);
+        let mut registry = ZoneRegistry::new();
+        let row = |id: &str| serde_json::json!({"type": "audio", "title": id, "path": format!("qobuz:/track?id={id}")});
+        let mut queue_event = |list_path: &str, registry: &mut ZoneRegistry| {
+            handle_speaker_event(
+                SpeakerEvent::Queue {
+                    player_id: 2,
+                    list_path: list_path.into(),
+                    rows: vec![row("1"), row("2")],
+                },
+                &mut manager,
+                &mut Vec::new(),
+                registry,
+                &[],
+                "504F94FF1BB3",
+                "http://10.0.0.2:7091",
+                &events,
+            )
+        };
+        // Rows of a list the speaker no longer plays are dropped.
+        queue_event("qobuz:/album?id=old", &mut registry);
+        assert!(event_rx.try_recv().is_err());
+        assert_eq!(crate::zone_queue::page(2, 0, 50).1, 0);
+
+        queue_event(list, &mut registry);
+        match event_rx.try_recv() {
+            Ok(IoEvent::QueueChanged {
+                playerid: 2,
+                size: 2,
+            }) => {}
+            other => panic!("expected a queue change, got {other:?}"),
+        }
+        let (items, ..) = crate::zone_queue::page(2, 0, 50);
+
+        // The next poll marks the playing row in audio_event.
+        publish_speaker_status(
+            Playerid(2),
+            &playing,
+            None,
+            &mut registry,
+            &[],
+            "504F94FF1BB3",
+            "http://10.0.0.2:7091",
+            &events,
+        );
+        let IoEvent::State(state) = event_rx.try_recv().expect("audio_event") else {
+            panic!("expected state event");
+        };
+        assert_eq!(state.qindex, 1);
+        assert_eq!(state.qid.as_deref(), items[1]["unique_id"].as_str());
+        crate::zone_queue::set_list(2, "", &[], &|u| u.to_string());
     }
 
     #[tokio::test]

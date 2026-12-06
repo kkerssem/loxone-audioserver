@@ -84,7 +84,7 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 |---------|--------------|-----------|
 | **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played on the speaker (UPnP) or via Cast |
 | **Music services** | `getservices`, `getservicefolder/spotify/qobuz/…`, `serviceplay` | Qobuz (shown as a Spotify-type account), browsed through a Naim or KEF speaker and played on the zone's Naim or KEF speaker; see below |
-| **Queue panel** | `getqueue` | Empty |
+| **Queue panel** | `getqueue`, `queue/play` | The Qobuz album or playlist the zone's Naim or KEF W2 plays from, with the playing track marked; tap a track to play from it. Empty otherwise |
 | **Library** (SD / NAS) | `getmediafolder/0` | **Not implemented** |
 
 ### Qobuz in the Loxone App
@@ -92,11 +92,12 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 When a Naim Mu-so (2nd gen) or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) that is logged into Qobuz in its own app is bound to a zone, the Loxone App shows a **Qobuz** music service. There is nothing to log into in the audioserver: browsing goes through that speaker's own Qobuz login, through a Naim when one answers, else through a KEF. To always browse through one speaker, pick it on the admin page's **Music** tab (`qobuz_browse_speaker` in `audioserver-config.json`); if it does not answer, the automatic choice takes over. The Music tab also switches Qobuz and TuneIn off and on; room favorites saved from a service keep playing when it is off ([docs/admin.md](docs/admin.md#music-services)).
 
 - **Browse:** Your Library (playlists, liked songs, albums, artists), new releases and featured playlists.
-- **Play:** an album, playlist or artist plays from the start on the zone's own speaker; a track on its own plays alone. A track tapped inside an album or playlist plays that album or playlist from the start: the speaker cannot start one at a given track.
+- **Play:** an album, playlist or artist plays from the start on the zone's own speaker; a track on its own plays alone. A track tapped inside an album or playlist plays that album or playlist from that track.
 - **Skip buttons** move through the album or playlist.
+- **Queue panel:** shows the album or playlist the speaker plays from (also one started in the KEF or Naim app), with the playing track marked; tapping a track plays the list from there. With shuffle on, the speaker plays the tracks in an order it does not report, so the panel keeps the list order. Tracks cannot be removed or moved. Qobuz Connect and single tracks show an empty queue.
 - **Search:** the App's search finds Qobuz tracks, albums, artists and playlists ("show more" lists all of a category).
 - **Room favorites and recents:** Qobuz albums, playlists and tracks can be saved as a room favorite and replayed; tracks played through the speaker appear under recently played.
-- Zones with a Naim or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) play Qobuz. The KEF uses its own Qobuz login (set up in the KEF Connect app). A KEF LSX (first generation) and B&O speakers cannot. The queue panel stays empty.
+- Zones with a Naim or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) play Qobuz. The KEF uses its own Qobuz login (set up in the KEF Connect app). A KEF LSX (first generation) and B&O speakers cannot.
 - Skip next / previous works on a Naim only.
 
 The Loxone App only knows Spotify-type music services, so Qobuz is presented as a Spotify account named Qobuz (as the earlier Qobuz Connect build did).

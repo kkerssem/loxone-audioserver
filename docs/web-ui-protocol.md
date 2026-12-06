@@ -6,7 +6,7 @@ Reference for WebSocket traffic between the **Loxone app / Web UI** (remote cont
 
 Miniserver pairing (7095) is documented in [`miniserver-protocol.md`](miniserver-protocol.md).
 
-> **Qobuz goes through the speaker:** the Qobuz Connect controller (Qobuz API browse, `servicecfg` login, an audioserver queue) was removed in November 2026. Qobuz is now browsed and played through a Naim or KEF W2 speaker logged into Qobuz in its own app, shown in the App as a virtual Spotify account: see [Qobuz through the speaker](#qobuz-through-the-speaker). The audioserver has no Qobuz login and no queue of its own: `getavailableservices` returns `[]`, `getqueue` an empty queue, and `servicecfg/*`, `isfollowed`, `getplaylists2`, `playlist/play` and `queue/play|remove|move` are answered with stubs so the App does not error. Transport goes to the zone's speaker; radio plays on the speaker's UPnP renderer or through Cast ([radio-cast.md](radio-cast.md)).
+> **Qobuz goes through the speaker:** the Qobuz Connect controller (Qobuz API browse, `servicecfg` login, an audioserver queue) was removed in November 2026. Qobuz is now browsed and played through a Naim or KEF W2 speaker logged into Qobuz in its own app, shown in the App as a virtual Spotify account: see [Qobuz through the speaker](#qobuz-through-the-speaker). The audioserver has no Qobuz login and no queue of its own: `getavailableservices` returns `[]`; `getqueue` answers the Qobuz album or playlist the zone's speaker plays from ([zone queue](#appendix-getqueue_result)), and `queue/play` plays it from a tapped row; `servicecfg/*`, `isfollowed`, `getplaylists2`, `playlist/play` and `queue/remove|move` are answered with stubs so the App does not error. Transport goes to the zone's speaker; radio plays on the speaker's UPnP renderer or through Cast ([radio-cast.md](radio-cast.md)).
 
 **Dual-path caveat:** This document reflects [`trace.txt`](../reference/loxone-ui/trace.txt) (7091 bootstrap and browse). In a captured session with Loxone mobile + desktop, **7091 and 7095 were both active** — not either/or. Full matrix: [traffic-paths.md](traffic-paths.md). Play/skip on **7095**: [miniserver-protocol.md — Zone transport](miniserver-protocol.md#zone-transport-commands-7095).
 
@@ -739,7 +739,7 @@ Typical causes of an empty list:
 | Command | Response | Current | Reference | UI scripts |
 |---------|----------|---------|-----------|------------|
 | `audio/{id}/library/play/{itemId}` (+ `/noshuffle`, `/parentid/{container}/{n}/noshuffle`) | `play_result: []` | A Qobuz item id → `IoCommand::PlayServiceItem` on the zone's speaker; with `parentid`, the container plays from that track; anything else is ignored | `zoneHandlers.libraryPlay` | **Confirmed** `LIBRARY.PLAY:"library/play/"` |
-| `audio/{id}/playlist/play/{trackId}` (+ `/noshuffle`) | `play_result: []` | Stub: the pop-up player's burger-menu shuffle/play reloaded the audioserver queue in the Qobuz Connect build; there is no queue now | `PLAYLIST.PLAY:"playlist/play/"` | **Confirmed** (audit) |
+| `audio/{id}/playlist/play/{trackId}` (+ `/noshuffle`) | `play_result: []` | Stub: the pop-up player's burger-menu shuffle/play reloaded the audioserver queue in the Qobuz Connect build; the zone queue now is the speaker's own list, which only `queue/play` acts on | `PLAYLIST.PLAY:"playlist/play/"` | **Confirmed** (audit) |
 | `audio/{id}/serviceplay/{*rest}` | `serviceplay_result: []` | Radio audiopath → radio play (speaker or Cast); Qobuz item → `IoCommand::PlayServiceItem` on the zone's speaker | service play | **Confirmed** `SERVICE.PLAY:"serviceplay/"` |
 | `audio/{id}/playurl/{*rest}` | `play_result: []` | Search play (`playFileUrl`); same as `serviceplay` | search play | **Confirmed** `SEARCH.PLAY:"playurl/"` |
 
@@ -764,10 +764,10 @@ Loxone encodes shuffle intent on browse-play paths with an optional **`/noshuffl
 | `audio/cfg/search/spotify/{user}/{tag}/{query}/{start}/{max}` | `search_reply_result: [{ results: [{ where, user, tag, totalitems, items }] }]` | Global-search category filter (“Albums”, “Tracks”, …); V2 `SearchScheme`; virtual `spotify:` audiopaths | `SEARCH.SELECTIVE` | **Confirmed** |
 | `audio/cfg/search/radio/{user}/{tag}/arr/{start}/{max}` | `search_result: [{ results: [{ where: radio, tag, totalitems, items }] }]` | TuneIn globalsearch category drill-down (“Stations”, custom); `arr` uses cached query; up to 50 items | `SearchScheme` | **Confirmed** |
 | `audio/cfg/getservices` | `getservices_result` | Virtual Qobuz account (`cmd: "spotify"`, `user: "qobuz"`) while a speaker that browses Qobuz is bound, else `[]` | configured sources | **Confirmed** |
-| `audio/{id}/getqueue/{start}/{max}` | `getqueue_result` | Always an empty queue ([appendix](#appendix-getqueue_result)) | `zoneHandlers.getQueue` | **Confirmed** `QUEUE.GET:"getqueue"` |
-| `audio/{id}/queue/play/{unique_id}` | `queue` | Acknowledged and ignored (no audioserver queue) | `queueEditHandlers.queuePlay` | **Confirmed** `QUEUE_V2.PLAY_ID` |
-| `audio/{id}/queue/remove/{unique_id}` | `remove` | Acknowledged and ignored | `queueEditHandlers.queueRemove` | **Confirmed** `QUEUE_V2.REMOVE` |
-| `audio/{id}/queue/move/{src}/before/{target\|end}` | `move` | Acknowledged and ignored | `queueEditHandlers.queueMove` | **Confirmed** `QUEUE_V2.MOVE_BEFORE` |
+| `audio/{id}/getqueue/{start}/{max}` | `getqueue_result` | A page of the zone queue: the Qobuz album or playlist the zone's speaker plays from, else empty ([appendix](#appendix-getqueue_result)) | `zoneHandlers.getQueue` | **Confirmed** `QUEUE.GET:"getqueue"` |
+| `audio/{id}/queue/play/{unique_id}` | `queue` | Plays the zone's list from that row (`IoCommand::PlayServiceItem` with a `StartTrack`); a row not in the queue is ignored | `queueEditHandlers.queuePlay` | **Confirmed** `QUEUE_V2.PLAY_ID` |
+| `audio/{id}/queue/remove/{unique_id}` | `remove` | Acknowledged and ignored: the queue is the speaker's list, which the audioserver cannot change | `queueEditHandlers.queueRemove` | **Confirmed** `QUEUE_V2.REMOVE` |
+| `audio/{id}/queue/move/{src}/before/{target\|end}` | `move` | Acknowledged and ignored (as `remove`) | `queueEditHandlers.queueMove` | **Confirmed** `QUEUE_V2.MOVE_BEFORE` |
 
 ---
 
@@ -899,6 +899,7 @@ Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2n
 | `audio/{id}/roomfav/play/{fav}` | A favorite with a `qobuz:` / `spotify:` item audiopath plays like `serviceplay`; its title and cover are sent along for a track |
 | `audio/{id}/queueplus`, `queueminus` (skip buttons) | Naim `/nowplaying?cmd=next\|prev`, KEF W2 `next` / `previous` while a track list plays; nothing on other speakers |
 | `audio/{id}/repeat/{0\|1\|3}`, `audio/{id}/shuffle/…` | The speaker's `playMode` (repeat off / list / track, shuffle) on a Naim and a KEF W2 (on KEF firmware 3.0 signed on port 4430); `plrepeat` / `plshuffle` show the speaker's setting |
+| `audio/{id}/getqueue/…`, `audio/{id}/queue/play/{unique_id}` | The album or playlist the zone's speaker plays from, and playing it from a tapped row ([appendix](#appendix-getqueue_result)) |
 
 **Folder ids.** The root (`start`, `noUser`, …) answers empty: the App builds the Spotify start page from fixed ids.
 
@@ -982,7 +983,7 @@ Example:
 | `audio/cfg/storage/add/{base64}`, `storage/delete/…`, `storage/edit/…` | `{payload}_result: []` via stub | **Not implemented** — no NAS/SMB support |
 | `audio/cfg/playlist/create/lms/nouser/{name}` (and other `audio/cfg/playlist/*`) | `{name}_result: []` or similar via stub | **Not implemented** — no local LMS playlist storage ([§ Local LMS playlists](#local-lms-playlists-not-implemented)) |
 | `audio/{playerid}/playlist/save/…` | empty stub | **Not implemented** (local LMS save) |
-| `audio/cfg/servicecfg/*`, `audio/cfg/isfollowed/…`, `audio/cfg/getplaylists2/…`, `audio/{playerid}/playlist/play/…`, `audio/{playerid}/queue/*` | fixed stubs | Kept from the Qobuz Connect build so the App does not error ([Service account login](#service-account-login-servicecfg), [Browse / library](#browse--library)) |
+| `audio/cfg/servicecfg/*`, `audio/cfg/isfollowed/…`, `audio/cfg/getplaylists2/…`, `audio/{playerid}/playlist/play/…`, `audio/{playerid}/queue/remove\|move/…` | fixed stubs | Kept from the Qobuz Connect build so the App does not error ([Service account login](#service-account-login-servicecfg), [Browse / library](#browse--library)) |
 
 Playlist CRUD, local library scan/rescan, network storage mutations, roomfav mutations, and many other stock paths are **ui_only** or unregistered — see [`ui-wire-commands.md`](ui-wire-commands.md). Unrouted paths get [`empty_stub_response`](../src/remote/mod.rs).
 
@@ -1052,14 +1053,27 @@ Playback goes through the zone's speaker: `play` with the item's `mediaRoles` ([
 
 ## Appendix: `getqueue_result`
 
-Paged queue fetch on **7091** (and 7095 fallback). Source: [`build_getqueue_response`](../src/remote/mod.rs). The audioserver has no queue of its own (a speaker plays an album or playlist from its own list), so this is always empty:
+Paged queue fetch on **7091** (and 7095 fallback). Source: [`build_getqueue_response`](../src/remote/mod.rs), [`zone_queue`](../src/zone_queue.rs).
+
+**What the queue is.** The audioserver keeps no queue of its own. While a zone's speaker (Naim or KEF W2) plays a Qobuz album or playlist, it names that list in `mediaRoles.path` and the playing track in `trackRoles.path`, which is one of the list's rows ([speaker API](speakers/streamunlimited.md#what-plays-from-a-list-the-zone-queue-kef-and-naim)). So the zone queue is the list's rows:
+
+1. A speaker poll shows a new list (`SpeakerStatus::list_path`). The zone's speaker task reads its rows in the background, 100 per `getRows`, up to 1000 ([`SpeakerManager`](../src/speaker/manager.rs)), and reports them as `SpeakerEvent::Queue`.
+2. The coordinator keeps them as the zone queue (rows of a list the speaker has left meanwhile are dropped), pushes `audio_queue_event`, and polls the speaker again.
+3. Each poll marks the playing row: `audio_event.qindex` and `audio_event.qid` (that row's `unique_id`). `qid` is part of the registry's dedup key, so a new row is always sent.
+4. When the speaker plays from no list (Qobuz Connect, a single track, radio, standby), the queue is cleared and `getqueue` answers empty.
+
+With shuffle on, the speaker plays the rows in an order it does not report: the queue stays in list order with the playing row marked, and `shuffle` is `true`. Removing or moving rows is not possible (`restrictions: 1`); `queue/remove` and `queue/move` are ignored.
 
 **Request:** `audio/{playerid}/getqueue/{start}/{max_items}` (legacy: `audio/{playerid}/getqueue` → start `0`, max `50`).
 
 **Response:**
 
 ```json
-{ "getqueue_result": [ { "id": 1, "playerid": 1, "items": [], "queue": [], "shuffle": false, "start": 0, "totalitems": 0 } ], "command": "audio/1/getqueue/0/50" }
+{ "getqueue_result": [ { "id": 4, "playerid": 4, "items": [
+  { "qindex": 0, "unique_id": "3f1c0a9b2d47", "audiopath": "spotify:track:44396835", "audiotype": 5, "user": "qobuz",
+    "title": "Sunrise (Live In NYC)", "artist": "Norah Jones", "album": "Day Breaks", "duration": 220,
+    "coverurl": "http://<audioserver>:7091/cors-proxy?url=…", "station": "" } ],
+  "queue": [ … same rows … ], "shuffle": false, "start": 0, "totalitems": 25 } ], "command": "audio/4/getqueue/0/50" }
 ```
 
 | Field | Type | Meaning |
@@ -1070,13 +1084,29 @@ Paged queue fetch on **7091** (and 7095 fallback). Source: [`build_getqueue_resp
 | `queue` | array | Same rows as `items` (legacy `AudioZoneExt` path) |
 | `start` | number | Page offset |
 | `totalitems` | number | Total queue length |
-| `shuffle` | boolean | Shuffle mode |
+| `shuffle` | boolean | The speaker's shuffle |
 
-**If a queue is served again:** the rows must match the V2 queue panel's Zod schema or the panel stays blank. What the Qobuz Connect build learned (golden shape: [`docs/fixtures/golden-getqueue-lox-audioserver.json`](fixtures/golden-getqueue-lox-audioserver.json), reference [lox-audioserver `QueueItem`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/ports/types/queueTypes.ts)):
+**Rows** match the V2 queue panel's Zod schema, or the panel stays blank (golden shape: [`docs/fixtures/golden-getqueue-lox-audioserver.json`](fixtures/golden-getqueue-lox-audioserver.json), reference [lox-audioserver `QueueItem`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/ports/types/queueTypes.ts)):
 
-- Rows carry `qindex`, `unique_id` (**exactly 12** lowercase hex chars), `audiopath` (**`spotify:track:{id}`**: `PreProcessingQueuedSpotifyTrackScheme` rejects `qobuz:track:`), `audiotype` `5`, `user` (the `getservices` account), `title`, `artist`, `album`, `duration`, `coverurl`, `station`; no `type`, `service`, `serviceType`, `slot`.
-- The V2 panel (`QueueRepository` → `QueueScreenTemplate` in `comps.js`) places the playing row by `audio_event.qid`, which must be that row's `unique_id` (not `qindex`).
-- A change in queue length is pushed as `{"audio_queue_event":[{"playerid":1,"playerId":1,"queuesize":25,"restrictions":1}]}` with both `playerid` and `playerId` (V2 refetches on `playerId`); legacy `QueueLoader` cancels in-flight `getqueue` requests when it arrives. Nothing sends it today.
+| Row field | Value |
+|-----------|-------|
+| `qindex` | Position in the queue (from 0) |
+| `unique_id` | **Exactly 12** lowercase hex chars, the same for the same row of the same list every time it is read (a hash of list, position and track) |
+| `audiopath` | **`spotify:track:{id}`**: `PreProcessingQueuedSpotifyTrackScheme` rejects `qobuz:track:` |
+| `audiotype` | `5` |
+| `user` | `qobuz`, the `getservices` account |
+| `title`, `artist`, `album` | From the speaker's row |
+| `duration` | Seconds; a KEF gives it per row, a Naim does not (`0`) |
+| `coverurl` | The row's cover through the cors-proxy |
+| `station` | `""` |
+
+No `type`, `service`, `serviceType` or `slot`.
+
+**Playing row.** The V2 panel (`QueueRepository` → `QueueScreenTemplate` in `comps.js`) places the playing row by `audio_event.qid`, which must be that row's `unique_id` (not `qindex`).
+
+**Queue change.** Pushed on 7091 and 7095 when a zone's list is read or cleared: `{"audio_queue_event":[{"playerid":4,"playerId":4,"queuesize":25,"restrictions":1}]}`, with both `playerid` and `playerId` (V2 refetches on `playerId`); legacy `QueueLoader` cancels in-flight `getqueue` requests when it arrives.
+
+**Tapping a row** sends `audio/{playerid}/queue/play/{unique_id}`: the list plays again from that row (`itemInContainer` at its position in the speaker's list, as for a track tapped inside a playlist).
 
 ---
 

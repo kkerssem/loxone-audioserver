@@ -307,6 +307,13 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                 return;
                             }
                         },
+                        IoEvent::QueueChanged { playerid, size } => {
+                            let broadcast =
+                                crate::remote::format_queue_changed_event(playerid, size);
+                            if socket.send(Message::from(broadcast)).await.is_err() {
+                                return;
+                            }
+                        },
                         IoEvent::ServicesChanged { added } => {
                             for event in crate::remote::format_services_changed_events(added) {
                                 if socket.send(Message::from(event)).await.is_err() {

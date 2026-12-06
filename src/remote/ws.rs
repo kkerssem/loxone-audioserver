@@ -712,6 +712,12 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                 return;
                             }
                         }
+                        IoEvent::QueueChanged { playerid, size } => {
+                            let broadcast = format_queue_changed_event(playerid, size);
+                            if socket.send(Message::from(broadcast)).await.is_err() {
+                                return;
+                            }
+                        }
                     },
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(
@@ -765,6 +771,20 @@ pub fn format_services_changed_events(added: bool) -> [String; 2] {
 }
 
 /// Loxone `roomfavchanged_event` — room favorites list changed for a zone.
+/// `audio_queue_event`: the V2 queue panel refetches `getqueue` on `playerId`, the legacy
+/// `QueueLoader` on `playerid`. `restrictions` `1`: the App cannot edit the queue.
+pub fn format_queue_changed_event(playerid: usize, size: usize) -> String {
+    serde_json::json!({
+        "audio_queue_event": [{
+            "playerid": playerid,
+            "playerId": playerid,
+            "queuesize": size,
+            "restrictions": 1,
+        }]
+    })
+    .to_string()
+}
+
 pub fn format_roomfav_changed_event(playerid: usize, count: usize) -> String {
     serde_json::json!({
         "roomfavchanged_event": [{ "playerid": playerid, "count": count }]

@@ -145,6 +145,12 @@ pub fn item_kind(id: &str) -> Option<&'static str> {
     ITEM_KINDS.into_iter().find(|k| *k == kind)
 }
 
+/// Whether a speaker path is a Qobuz album or playlist (`qobuz:/album?id=…`, or a KEF's
+/// `airable:…/id/qobuz/playlist/…`), whose rows are tracks.
+pub fn is_list(path: &str) -> bool {
+    matches!(item_kind(&loxone_id(path)), Some("album" | "playlist"))
+}
+
 /// Audiopath of the track that plays, from the speaker's `trackRoles.path`
 /// (`qobuz:/track?id=X` on a Naim, `airable:https://….airable.io/id/qobuz/track/X` on a KEF
 /// → `qobuz:track:X`).

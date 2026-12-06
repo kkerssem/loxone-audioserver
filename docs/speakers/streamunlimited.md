@@ -273,3 +273,19 @@ Verified on the LS60 and the Mu-so (2026-12-06), with the same Qobuz playlist of
 
 The track rows' `context` is only a menu ("Add to Qobuz favorites", "Add to playlist"), and `contentPlayContextPath` points at the track alone, so neither says where the track sits in the list. `itemInContainer` is the form [go-kef-w2](https://github.com/hilli/go-kef-w2) uses to start its play queue (`playlists:pq/getitems`) at an index. Albums are not tried yet. The audioserver uses it on both for a track tapped inside a Qobuz album or playlist in the Loxone App (`StartTrack`): it reads the few rows around the App's position to find the track's index, and plays the list from the start when the track is not there.
 
+### What plays from a list: the zone queue (KEF and Naim)
+
+Neither speaker reports a queue or a position in one, but while it plays a Qobuz album or playlist the audioserver started, the list and the track are enough to build one. Verified on the LS60 and the Mu-so (2026-12-06) with a Qobuz playlist of 25 tracks (fixtures [`ls60_player_data_qobuz_playlist_playing.json`](../../tests/fixtures/speakers/ls60_player_data_qobuz_playlist_playing.json), [`muso_player_data_qobuz_playlist_playing.json`](../../tests/fixtures/speakers/muso_player_data_qobuz_playlist_playing.json)):
+
+| What | Seen |
+|------|------|
+| `mediaRoles.path` | The list that was started (`airable:…/id/qobuz/playlist/<id>` on a KEF, `qobuz:/playlist?id=<id>` on a Naim), for as long as it plays |
+| `trackRoles.path` | The playing track, exactly the `path` of one of the list's `getRows` rows (same Qobuz ids on both speakers) |
+| `next` / `previous` | Follow the list's row order (0 → 1 → 2) |
+| Row fields | `title`, `icon`, `mediaData.metaData.artist` / `album`; a KEF also gives each row's length (`mediaData.resources[0].duration`, ms), a Naim does not |
+| Shuffle on | `next` plays rows in an order nothing reports (2 → 0 → 9 → 10 → 3 on the LS60, 14 → 10 → 5 on the Mu-so); the rows keep their list order, and `previous` steps back through the shuffled history. Setting shuffle is signed on a KEF ([authenticated API](#kef-authenticated-api-firmware-30)), plain on a Naim |
+| Play queue (`playlists:pq/getitems`) | Empty on both for these plays (the Naim fills it only from its own app and favourites) |
+| Qobuz Connect, a single track, radio | `mediaRoles` is the session (`Qobuz Connect`) or the item itself: no list |
+
+The audioserver uses this as the zone's queue ([`zone_queue`](../../src/zone_queue.rs), see [web-ui-protocol.md § getqueue_result](../web-ui-protocol.md#appendix-getqueue_result)). Live check, while a speaker plays a Qobuz album or playlist started from the Loxone App: `STREAM800_QUEUE=<host>:kef|naim cargo test live_queue -- --ignored --nocapture`.
+

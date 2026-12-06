@@ -33,6 +33,34 @@ pub enum SpeakerEvent {
     /// The speaker could not play this Loxone radio audiopath (an HLS stream, a renderer that
     /// did not start it): the coordinator may play it through Cast instead.
     RadioFailed { player_id: usize, audiopath: String },
+    /// The rows of the Qobuz album or playlist a zone's speaker now plays from
+    /// ([`SpeakerStatus::list_path`]); no rows when it plays from none, or the list could not
+    /// be read.
+    Queue {
+        player_id: usize,
+        list_path: String,
+        rows: Vec<serde_json::Value>,
+    },
+}
+
+/// Rows asked per `getRows` request while reading a zone's list.
+const LIST_PAGE: usize = 100;
+/// Most rows of a list read into a zone's queue (a Qobuz playlist can hold thousands).
+pub const LIST_MAX: usize = 1000;
+
+/// All rows of a speaker list, up to [`LIST_MAX`].
+async fn read_list(backend: &dyn SpeakerBackend, path: &str) -> Result<Vec<serde_json::Value>> {
+    let mut rows = Vec::new();
+    loop {
+        let page = backend.browse(path, rows.len(), LIST_PAGE).await?;
+        let read = page.rows.len();
+        rows.extend(page.rows);
+        if read == 0 || rows.len() >= page.total.min(LIST_MAX) {
+            break;
+        }
+    }
+    rows.truncate(LIST_MAX);
+    Ok(rows)
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -231,6 +259,7 @@ impl SpeakerManager {
                 timing: self.timing,
                 failures: 0,
                 fast_until: None,
+                listed: String::new(),
             }
             .run(command_rx),
         );
@@ -372,6 +401,8 @@ struct ZoneTask {
     timing: PollTiming,
     failures: u32,
     fast_until: Option<Instant>,
+    /// The list ([`SpeakerStatus::list_path`]) last reported as the zone's queue.
+    listed: String,
 }
 
 /// Volume steps already waiting behind `command` replace it: only the last level matters, and
@@ -458,6 +489,7 @@ impl ZoneTask {
                 SpeakerStatus::unreachable()
             }
         };
+        self.watch_list(&status);
         let changed = {
             let mut last = self.shared.last.lock().expect("speaker status lock");
             let changed = last.as_ref() != Some(&status);
@@ -473,6 +505,39 @@ impl ZoneTask {
                 })
                 .await
                 .is_ok()
+    }
+
+    /// When the speaker starts playing from another list (or from none), read its rows in the
+    /// background and report them as [`SpeakerEvent::Queue`]: a KEF fetches a page from
+    /// airable's servers, which takes seconds, so polls do not wait for it.
+    fn watch_list(&mut self, status: &SpeakerStatus) {
+        if status.list_path == self.listed {
+            return;
+        }
+        self.listed = status.list_path.clone();
+        let backend = Arc::clone(&self.backend);
+        let events = self.events.clone();
+        let player_id = self.player_id;
+        let list_path = status.list_path.clone();
+        tokio::spawn(async move {
+            let rows = if list_path.is_empty() {
+                Vec::new()
+            } else {
+                read_list(backend.as_ref(), &list_path)
+                    .await
+                    .unwrap_or_else(|e| {
+                        warn!(player_id, list_path = %list_path, error = %e, "speaker list not read");
+                        Vec::new()
+                    })
+            };
+            let _ = events
+                .send(SpeakerEvent::Queue {
+                    player_id,
+                    list_path,
+                    rows,
+                })
+                .await;
+        });
     }
 
     /// Run a command; returns whether it already polled the speaker afterwards.
@@ -901,6 +966,54 @@ mod tests {
         manager.command(3, SpeakerCommand::Skip(false)).unwrap();
         status_matching(&mut rx, |s| s.position_s == 0).await;
         assert_eq!(fake.commands(), vec![SpeakerCommand::Skip(false)]);
+    }
+
+    /// The next queue event, skipping status reports.
+    async fn next_queue(rx: &mut mpsc::Receiver<SpeakerEvent>) -> (String, usize) {
+        loop {
+            let event = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+                .await
+                .expect("speaker event")
+                .expect("channel open");
+            if let SpeakerEvent::Queue {
+                list_path, rows, ..
+            } = event
+            {
+                return (list_path, rows.len());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_list_is_read_in_pages_and_reported_once() {
+        let list = "qobuz:/playlist?id=7";
+        let fake = FakeSpeaker::with_status(SpeakerStatus {
+            mode: Some(Mode::Play),
+            list_path: list.into(),
+            ..Default::default()
+        });
+        let rows: Vec<_> = (0..LIST_PAGE + 5)
+            .map(|i| serde_json::json!({"type": "audio", "path": format!("qobuz:/track?id={i}")}))
+            .collect();
+        fake.folders.lock().unwrap().insert(
+            list.into(),
+            super::super::ServiceRows {
+                total: rows.len(),
+                rows,
+            },
+        );
+        let (mut manager, mut rx) = manager_with(&fake, fast());
+        manager.sync(&[target(3, "naim")]);
+        assert_eq!(next_queue(&mut rx).await, (list.to_string(), LIST_PAGE + 5));
+
+        // Playing from no list clears the queue; a list that cannot be read reports none.
+        fake.status.lock().unwrap().list_path = String::new();
+        assert_eq!(next_queue(&mut rx).await, (String::new(), 0));
+        fake.status.lock().unwrap().list_path = "qobuz:/album?id=missing".into();
+        assert_eq!(
+            next_queue(&mut rx).await,
+            ("qobuz:/album?id=missing".to_string(), 0)
+        );
     }
 
     #[tokio::test]

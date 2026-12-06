@@ -21,6 +21,12 @@ fn fixture(name: &str) -> Value {
         "muso_qobuz" => include_str!(
             "../../../tests/fixtures/speakers/muso_player_data_qobuz_connect_playing.json"
         ),
+        "ls60_qobuz_list" => include_str!(
+            "../../../tests/fixtures/speakers/ls60_player_data_qobuz_playlist_playing.json"
+        ),
+        "muso_qobuz_list" => include_str!(
+            "../../../tests/fixtures/speakers/muso_player_data_qobuz_playlist_playing.json"
+        ),
         "muso_upnp" => {
             include_str!("../../../tests/fixtures/speakers/muso_player_data_upnp_playing.json")
         }
@@ -201,6 +207,37 @@ fn native_app_radio_is_a_replayable_station() {
         status(&first(fixture("ls60_qobuz"))).station.is_none(),
         "qobuz connect"
     );
+}
+
+/// A playlist the audioserver started: `mediaRoles.path` names it, and it is the zone's list
+/// (LS60 and Mu-so, 2026-12-06). Qobuz Connect and radio play from no list.
+#[test]
+fn a_qobuz_playlist_is_the_list_the_track_plays_from() {
+    let read = |name| {
+        parse_status(
+            SpeakerPower::On,
+            &first(fixture(name)),
+            &json!({"i32_": 30}),
+            None,
+            None,
+            None,
+        )
+    };
+    let ls60 = read("ls60_qobuz_list");
+    assert_eq!(
+        ls60.list_path,
+        "airable:https://1000000000.airable.io/id/qobuz/playlist/64085790"
+    );
+    assert_eq!(
+        crate::qobuz::track_audiopath(&ls60.track_path).as_deref(),
+        Some("qobuz:track:44396835")
+    );
+    let muso = read("muso_qobuz_list");
+    assert_eq!(muso.list_path, "qobuz:/playlist?id=64085790");
+    assert_eq!(muso.track_path, "qobuz:/track?id=44396835");
+    for name in ["ls60_qobuz", "muso_qobuz", "ls60_airable", "muso_vtuner"] {
+        assert_eq!(read(name).list_path, "", "{name}");
+    }
 }
 
 #[test]
@@ -1802,4 +1839,50 @@ async fn live_wake_and_play() {
         );
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
+}
+
+/// Reads the zone queue a real speaker would get: the list it plays from, its rows, and the
+/// playing track's row. Start a Qobuz album or playlist from the Loxone App first:
+/// `STREAM800_QUEUE=<host>:kef|naim cargo test live_queue -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs a real speaker playing a Qobuz album or playlist"]
+async fn live_queue() {
+    let spec = std::env::var("STREAM800_QUEUE").expect("STREAM800_QUEUE=host:kef|naim");
+    let (host, vendor) = spec.split_once(':').expect("host:vendor");
+    let vendor = if vendor == "naim" {
+        Vendor::Naim
+    } else {
+        Vendor::Kef
+    };
+    let speaker = Stream800::new(host, vendor);
+    let status = speaker.status().await.unwrap();
+    println!("list {:?}, track {:?}", status.list_path, status.track_path);
+    assert!(
+        !status.list_path.is_empty(),
+        "the speaker plays from no Qobuz list"
+    );
+    let mut rows = Vec::new();
+    loop {
+        let page = speaker
+            .browse(&status.list_path, rows.len(), 100)
+            .await
+            .unwrap();
+        let read = page.rows.len();
+        rows.extend(page.rows);
+        if read == 0 || rows.len() >= page.total.min(1000) {
+            break;
+        }
+    }
+    crate::zone_queue::set_list(9901, &status.list_path, &rows, &|url| url.to_string());
+    let (items, total, _) = crate::zone_queue::page(9901, 0, 1000);
+    for item in &items {
+        println!(
+            "{} {} {}  {} — {}",
+            item["qindex"], item["unique_id"], item["duration"], item["title"], item["artist"]
+        );
+    }
+    let shuffle = status.play_mode.is_some_and(|m| m.shuffle);
+    let playing = crate::zone_queue::observe(9901, &status.list_path, &status.track_path, shuffle);
+    println!("{total} rows; playing {playing:?}");
+    assert!(playing.is_some(), "the playing track is not in the list");
 }

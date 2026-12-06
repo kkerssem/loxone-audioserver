@@ -31,6 +31,7 @@ CI (`.github/workflows/ci.yml`) runs `fmt`, instrumented tests/coverage gates, a
 | Zone authority | [`src/zone_registry.rs`](src/zone_registry.rs) | Sync per-zone state, invariants, dedup |
 | Zone publish | [`src/zone_publish.rs`](src/zone_publish.rs) | Commit registry + fan-out `IoEvent::State` (`audio_event`) |
 | Zone presentation | [`src/zone_enrich.rs`](src/zone_enrich.rs) | Cover proxy, Loxone UI envelope, Cast status enrichment |
+| Zone queue | [`src/zone_queue.rs`](src/zone_queue.rs) | Rows of the Qobuz album/playlist a zone's speaker plays from (`SpeakerStatus::list_path` → `SpeakerEvent::Queue`, read by the speaker task); `getqueue` pages, playing row (`qindex`/`qid`), `queue/play` → `PlayServiceItem` from that row; `audio_queue_event` on change |
 | Connect bootstrap | [`src/connect_bootstrap.rs`](src/connect_bootstrap.rs) | Connect-time / lag-resync snapshots via Status |
 | 7091 Web UI | [`src/remote/`](src/remote/) | [`mod.rs`](src/remote/mod.rs) types + dispatch; [`ws.rs`](src/remote/ws.rs) Axum/WS; [`handlers/`](src/remote/handlers/) command handlers; [`router.rs`](src/remote/router.rs) route table; 7091 auth stubs in [`handlers/secure.rs`](src/remote/handlers/secure.rs) (pairing/crypto on 7095) |
 | Admin web page | [`src/admin/`](src/admin/) | Port 80 (`AUDIOSERVER_ADMIN_PORT`) and `/admin/` on 7091: status, zone ↔ speaker/Cast binding (`IoCommand::SetZoneBinding` → [`coordinator/admin.rs`](src/coordinator/admin.rs)), network, logs ring buffer, restart/unpair/factory reset; embedded [`page.html`](src/admin/page.html). See [docs/admin.md](docs/admin.md) |
@@ -60,6 +61,7 @@ When adding or changing playback state behaviour, use this table:
 |----------|--------|
 | Who owns the zone? Invariants? Dedup? | [`zone_registry.rs`](src/zone_registry.rs) |
 | Live Cast session / listener? | [`cast/manager.rs`](src/cast/manager.rs) |
+| Queue rows / playing row (`getqueue`, `qid`)? | [`zone_queue.rs`](src/zone_queue.rs) (set and observed by the coordinator only) |
 | Speaker poll / command? | [`speaker/manager.rs`](src/speaker/manager.rs), mapping in [`speaker/map.rs`](src/speaker/map.rs) |
 | Cover proxy, EQ, Loxone idle shells? | [`zone_enrich.rs`](src/zone_enrich.rs) |
 | Commit + fan-out `audio_event`? | [`zone_publish.rs`](src/zone_publish.rs) |
@@ -92,7 +94,7 @@ When adding or changing playback state behaviour, use this table:
 - **Qobuz through the speaker only:** `getservices` lists a virtual Spotify account for Qobuz ([`src/qobuz.rs`](src/qobuz.rs)) while a speaker that browses Qobuz (`browses_qobuz`: Naim, or KEF via its airable Qobuz) is bound; switched off by `qobuz_disabled` (admin Music tab; `browse_backend` then answers `None`); browse goes through the speaker chosen on the admin page (`qobuz_browse_speaker`) while it answers, else a reachable Naim, else a KEF (`getRows`), play through the zone's speaker (`plays_qobuz`) with `play` + `mediaRoles` ([docs/speakers/streamunlimited.md](docs/speakers/streamunlimited.md)). No Qobuz login or web API in the daemon. TuneIn can be switched off too (`tunein_disabled`: no TuneIn in `getradios`, browse or station search; custom streams stay). `getavailableservices` stays `[]`; other Qobuz-era commands (`servicecfg`, `isfollowed`, `queue/*`, …) are kept as routes that return empty stubs so the UI does not error.
 - **Do not commit:** `audioserver-config.json`, legacy `zone-config.json` / `qobuz-config.json`, tokens, `state.json`, `recents/`, `voice-uploads/`, audit logs.
 - **Minimal diffs:** match existing `tracing`, `IoCommand`, `build_wire_result_response` patterns.
-- **`getqueue`:** answered locally with an empty queue on both ports ([`build_getqueue_response`](src/remote/mod.rs)).
+- **`getqueue`:** answered locally on both ports ([`build_getqueue_response`](src/remote/mod.rs)) from [`zone_queue`](src/zone_queue.rs): the Qobuz list the zone's speaker plays from, else empty. Read-only: `queue/remove|move` stay stubs. Rows need a 12-hex `unique_id` and a `spotify:track:` audiopath ([docs/web-ui-protocol.md § getqueue_result](docs/web-ui-protocol.md#appendix-getqueue_result)).
 
 ## Logging
 
@@ -148,7 +150,7 @@ Capture matrix: [docs/traffic-paths.md](docs/traffic-paths.md).
 - Unit tests live inline (`#[cfg(test)]`) in modules.
 - Wire JSON fixtures: [`tests/fixtures/`](tests/fixtures/) — see [tests/fixtures/README.md](tests/fixtures/README.md). Speaker API captures live in `tests/fixtures/speakers/` (stream URLs and per-device tokens stripped).
 - Tests that touch the process-wide config must hold the config test lock: `AudioserverConfigFile::with_test_cache` / `with_test_disk`, or `lock_for_test()` in async tests.
-- Read-only check against a real KEF/Naim speaker: `STREAM800_LIVE=<ip>:kef|naim cargo test live_status -- --ignored --nocapture` (run from a terminal with macOS local-network access).
+- Read-only check against a real KEF/Naim speaker: `STREAM800_LIVE=<ip>:kef|naim cargo test live_status -- --ignored --nocapture` (run from a terminal with macOS local-network access). With a Qobuz album or playlist playing, `STREAM800_QUEUE=<ip>:kef|naim cargo test live_queue -- --ignored --nocapture` reads the list and the playing row.
 - Regenerate wire command index after `scripts6.js` updates: `just wire-docs` or `python3 tools/extract_ui_wire_commands.py`.
 - Regenerate V2 schema name inventory after `comps.js` updates: `python3 tools/extract_v2_schemas.py` (requires local `reference/loxone-ui/comps.js`).
 

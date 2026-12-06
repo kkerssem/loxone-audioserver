@@ -78,6 +78,7 @@ flowchart TB
 | Zone registry | [`zone_registry.rs`](../src/zone_registry.rs) | Authoritative per-zone state, ownership invariants, dedup |
 | Zone publish | [`zone_publish.rs`](../src/zone_publish.rs) | Registry commit and `IoEvent::State` fan-out |
 | Zone enrich | [`zone_enrich.rs`](../src/zone_enrich.rs) | Cover proxy, Loxone envelope |
+| Zone queue | [`zone_queue.rs`](../src/zone_queue.rs) | Per-zone rows of the Qobuz list the speaker plays from: `getqueue` pages, playing row (`qid`), `queue/play` target |
 | Connect bootstrap | [`connect_bootstrap.rs`](../src/connect_bootstrap.rs) | Snapshots for newly connected clients and lag resync |
 | Zone transport | [`zone_transport.rs`](../src/zone_transport.rs) | Route parsing for play/pause/volume/seek on 7091 and 7095 |
 | Cast | [`cast/`](../src/cast/) | Cast discovery, radio session, remote volume/transport mirroring, voice message playback |
@@ -160,7 +161,7 @@ Set `LOXONE_AUDIT=1` to append `port<TAB>command` lines to `command-audit.log`. 
 ## Out of scope / known gaps
 
 - Streaming services other than Qobuz through the speaker — other music is started from the speaker apps
-- Queue panel — `getqueue` answers an empty queue
+- Queue panel — shows only the Qobuz album or playlist the zone's speaker plays from (read-only; [web-ui-protocol.md § getqueue_result](web-ui-protocol.md#appendix-getqueue_result)); other playback answers an empty queue
 - NAS / local library / LMS playlists — not implemented ([web-ui-protocol.md](web-ui-protocol.md))
 - TLS on 7095 — not implemented
 

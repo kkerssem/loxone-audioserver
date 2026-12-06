@@ -46,6 +46,8 @@ Only answers while the speaker is awake. Unlike port 80, it **keeps the stopped 
 | `canResume` | `"1"` when `cmd=play` can restart what stopped |
 | `transportPosition` | Position in ms |
 | `restrictPause`, `restrictSeek`, `restrictSkipNext`, `restrictSkipPrev`, `restrictResume`, `restrictStop`, … | `0` allowed, `128` not allowed for the current source (Reported). Live radio allows only stop and resume |
+| `restrictPeekNext`, `restrictPeekPrev` | `0` during a Qobuz playlist, so something can show the next track; no request for it is known. `GET /nowplaying/next`, `/nowplaying/peeknext`, `/nowplaying/peek` and other sub-paths all answer `/nowplaying` itself and change nothing (Mu-so, 2026-12-06) |
+| `shuffle` | `"1"` while shuffle is on, `"0"` otherwise |
 
 Commands:
 

@@ -18,8 +18,8 @@ mod router;
 mod ws;
 
 pub use ws::{
-    format_customurl_changed_event, format_roomfav_changed_event, format_services_changed_events,
-    start, STREAM_RELAY_PATH,
+    format_customurl_changed_event, format_queue_changed_event, format_roomfav_changed_event,
+    format_services_changed_events, start, STREAM_RELAY_PATH,
 };
 
 pub use router::getqueue_router;
@@ -224,6 +224,11 @@ pub enum IoEvent {
     ServicesChanged {
         added: bool,
     },
+    /// A zone's queue changed ([`crate::zone_queue`]): `size` rows now.
+    QueueChanged {
+        playerid: usize,
+        size: usize,
+    },
 }
 
 #[derive(Debug)]
@@ -373,34 +378,43 @@ pub fn dispatch_getqueue(
         .context("Missing parameter playerid")?
         .parse::<usize>()
         .map(Playerid)?;
-    let start = match matched.value {
-        GetQueueRoute::Paged => matched
-            .params
-            .get("start")
-            .context("Missing parameter start")?
-            .parse()?,
-        GetQueueRoute::Legacy => 0,
+    let (start, max_items) = match matched.value {
+        GetQueueRoute::Paged => {
+            let param = |name| {
+                matched
+                    .params
+                    .get(name)
+                    .with_context(|| format!("Missing parameter {name}"))
+            };
+            (param("start")?.parse()?, param("max_items")?.parse()?)
+        }
+        GetQueueRoute::Legacy => (0, GETQUEUE_LEGACY_MAX),
     };
-    build_getqueue_response(command, playerid, start)
+    build_getqueue_response(command, playerid, start, max_items)
 }
 
-/// Empty `getqueue_result`: playback is started from the speaker's own app, so there is no
-/// audioserver-side queue to show.
+/// Rows a legacy `audio/{playerid}/getqueue` (no paging) gets.
+pub(in crate::remote) const GETQUEUE_LEGACY_MAX: usize = 50;
+
+/// `getqueue_result`: a page of the zone's queue, the Qobuz album or playlist its speaker plays
+/// from ([`crate::zone_queue`]); empty while it plays anything else.
 pub(in crate::remote) fn build_getqueue_response(
     command: &str,
     playerid: Playerid,
     start: usize,
+    max_items: usize,
 ) -> anyhow::Result<String> {
+    let (items, total, shuffle) = crate::zone_queue::page(playerid.0, start, max_items);
     build_wire_result_response(
         "getqueue_result",
         json!([{
             "id": playerid.0,
             "playerid": playerid.0,
-            "items": [],
-            "queue": [],
-            "shuffle": false,
+            "items": items,
+            "queue": items,
+            "shuffle": shuffle,
             "start": start,
-            "totalitems": 0,
+            "totalitems": total,
         }]),
         Some(command),
         &[],
@@ -866,6 +880,86 @@ mod tests {
             other => panic!("expected a global search, got {other:?}"),
         }
         assert!(out_rx.recv().await.is_some(), "a broadcast for the ack");
+    }
+
+    #[tokio::test]
+    async fn getqueue_pages_the_zone_queue_and_a_tapped_row_plays_the_list_from_it() {
+        let row = |id: &str| json!({"type": "audio", "title": id, "path": format!("qobuz:/track?id={id}")});
+        let list = "qobuz:/playlist?id=7";
+        crate::zone_queue::set_list(9201, list, &[row("1"), row("2"), row("3")], &|u| {
+            u.to_string()
+        });
+        let (api, mut rx) = api();
+
+        let v = send(&api, "audio/9201/getqueue/1/50").await;
+        let page = &v["getqueue_result"][0];
+        assert_eq!(page["id"], 9201);
+        assert_eq!(page["playerid"], 9201);
+        assert_eq!(page["start"], 1);
+        assert_eq!(page["totalitems"], 3);
+        assert_eq!(page["items"].as_array().unwrap().len(), 2);
+        assert_eq!(page["items"], page["queue"]);
+        assert_eq!(page["items"][0]["qindex"], 1);
+        assert_eq!(page["items"][0]["audiopath"], "spotify:track:2");
+
+        // Legacy form (no paging), and the 7095 fallback.
+        let legacy = send(&api, "audio/9201/getqueue").await;
+        assert_eq!(
+            legacy["getqueue_result"][0]["queue"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
+        let on_7095 = super::try_dispatch_getqueue("audio/9201/getqueue/0/1")
+            .unwrap()
+            .unwrap();
+        let on_7095: serde_json::Value = serde_json::from_str(&on_7095).unwrap();
+        assert_eq!(
+            on_7095["getqueue_result"][0]["items"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let unique_id = page["items"][0]["unique_id"].as_str().unwrap().to_string();
+        let v = send(&api, &format!("audio/9201/queue/play/{unique_id}")).await;
+        assert_eq!(v["queue"]["play"], unique_id.as_str());
+        match rx.recv().await {
+            Some(super::IoCommand::PlayServiceItem {
+                player_id,
+                id,
+                start,
+            }) => {
+                assert_eq!((player_id.0, id.as_str()), (9201, "qobuz:playlist:7"));
+                assert_eq!(
+                    start,
+                    Some(crate::qobuz::StartTrack {
+                        track: "qobuz:track:2".into(),
+                        position: 1,
+                    })
+                );
+            }
+            other => panic!("expected a qobuz play, got {other:?}"),
+        }
+        // A row that is not in the queue plays nothing.
+        send(&api, "audio/9201/queue/play/000000000000").await;
+        assert!(rx.try_recv().is_err());
+
+        crate::zone_queue::set_list(9201, "", &[], &|u| u.to_string());
+        let empty = send(&api, "audio/9201/getqueue/0/50").await;
+        assert_eq!(empty["getqueue_result"][0]["totalitems"], 0);
+    }
+
+    #[test]
+    fn a_queue_change_tells_both_queue_panels() {
+        let v: serde_json::Value =
+            serde_json::from_str(&super::format_queue_changed_event(4, 25)).unwrap();
+        assert_eq!(
+            v,
+            json!({"audio_queue_event": [{"playerid": 4, "playerId": 4, "queuesize": 25, "restrictions": 1}]})
+        );
     }
 
     #[tokio::test]
