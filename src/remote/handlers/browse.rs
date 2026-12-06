@@ -94,11 +94,15 @@ pub(crate) fn build_globalsearch_tunein_broadcast(
 }
 
 /// `globalsearch/describe`: provider id → searchable kinds, leaving out what is switched off.
-/// Custom streams stay under `tunein` when TuneIn is off.
+/// Custom streams stay under `tunein` when TuneIn is off. Qobuz is listed as `spotify`: the App
+/// searches only the providers it knows, and adds the account itself (`spotify@qobuz:…`).
 pub(in crate::remote) fn search_providers(qobuz: bool, tunein: bool) -> serde_json::Value {
     let mut providers = serde_json::Map::new();
     if qobuz {
-        providers.insert("spotify@qobuz".into(), json!(crate::qobuz::SEARCH_KINDS));
+        providers.insert(
+            crate::qobuz::SERVICE_CMD.into(),
+            json!(crate::qobuz::SEARCH_KINDS),
+        );
     }
     let radio: &[&str] = if tunein {
         &["station", "custom"]
@@ -272,10 +276,12 @@ impl Api {
         command: &str,
         params: &Params<'_, '_>,
     ) -> anyhow::Result<String> {
-        let provider_spec = params
+        let spec_raw = params
             .get("provider_spec")
-            .context("Missing parameter provider_spec")?
-            .to_string();
+            .context("Missing parameter provider_spec")?;
+        let provider_spec = urlencoding::decode(spec_raw)
+            .map(|s| s.into_owned())
+            .unwrap_or_else(|_| spec_raw.to_string());
         let query_raw = params.get("query").context("Missing parameter query")?;
         let query = urlencoding::decode(query_raw)
             .map(|s| s.into_owned())
@@ -287,10 +293,19 @@ impl Api {
                 .map(|d| d.as_millis())
                 .unwrap_or(0)
         );
+        // The App asks every provider in one command (`spotify@qobuz:…|tunein:…`) and shows
+        // each provider's own broadcast.
+        for spec in provider_spec.split('|').filter(|s| !s.is_empty()) {
+            self.spawn_global_search(spec.to_string(), query.clone(), unique.clone());
+        }
+        build_globalsearch_immediate(command, &unique)
+    }
+
+    /// Search one provider and send its `globalsearch_result` broadcast.
+    fn spawn_global_search(&self, provider_spec: String, query: String, unique: String) {
         let provider_type = globalsearch_provider_type(&provider_spec).to_string();
         let io_sender = self.sender.clone();
         let outbound = self.async_outbound.clone();
-        let unique_for_task = unique.clone();
         tokio::spawn(async move {
             let (sender, receiver) = oneshot::channel();
             if io_sender
@@ -307,24 +322,18 @@ impl Api {
             let result = receiver
                 .await
                 .unwrap_or_else(|_| GlobalSearchResultBody::empty());
-            let broadcast = build_globalsearch_broadcast(&result, &provider_type, &unique_for_task)
+            let broadcast = build_globalsearch_broadcast(&result, &provider_type, &unique)
                 .unwrap_or_else(|e| {
                     warn!(error = %e, "failed to encode globalsearch broadcast");
                     String::new()
                 });
             if !broadcast.is_empty() {
-                debug!(
-                    provider_type,
-                    unique = %unique_for_task,
-                    broadcast,
-                    "globalsearch broadcast"
-                );
+                debug!(provider_type, unique = %unique, broadcast, "globalsearch broadcast");
                 if outbound.send(Message::from(broadcast)).is_err() {
                     debug!("globalsearch broadcast dropped: client disconnected");
                 }
             }
         });
-        build_globalsearch_immediate(command, &unique)
     }
 
     pub(in crate::remote) async fn play_from_browse_path(
@@ -669,10 +678,10 @@ mod tests {
     #[test]
     fn search_leaves_out_what_is_switched_off() {
         let all = search_providers(true, true);
-        assert!(all.get("spotify@qobuz").is_some());
+        assert!(all.get("spotify").is_some());
         assert_eq!(all["tunein"], serde_json::json!(["station", "custom"]));
         let off = search_providers(false, false);
-        assert!(off.get("spotify@qobuz").is_none());
+        assert!(off.get("spotify").is_none());
         assert_eq!(
             off["tunein"],
             serde_json::json!(["custom"]),

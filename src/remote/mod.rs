@@ -804,6 +804,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_search_of_several_providers_answers_each_one() {
+        let app_config = crate::AppConfig::new("504F94000002".into(), None, None, None).unwrap();
+        let (sender, mut rx) = tokio::sync::mpsc::channel(8);
+        let (events, _) = tokio::sync::broadcast::channel(8);
+        let (outbound, mut out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let api = super::Api::new(app_config, sender, events, outbound);
+
+        // As the App sends it: every provider from `describe`, joined by `|`.
+        let v = send(
+            &api,
+            "audio/cfg/globalsearch/spotify@qobuz:track#5,album#5|tunein:station#5,custom#5/abbey%20road",
+        )
+        .await;
+        assert!(v["globalsearch_result"]["unique"].is_string());
+
+        let mut specs = Vec::new();
+        for _ in 0..2 {
+            match rx.recv().await {
+                Some(super::IoCommand::GlobalSearch {
+                    provider_spec,
+                    query,
+                    sender,
+                }) => {
+                    assert_eq!(query, "abbey road");
+                    specs.push(provider_spec);
+                    let _ = sender.send(GlobalSearchResultBody::empty());
+                }
+                other => panic!("expected a global search, got {other:?}"),
+            }
+        }
+        specs.sort();
+        assert_eq!(
+            specs,
+            ["spotify@qobuz:track#5,album#5", "tunein:station#5,custom#5"]
+        );
+
+        let mut types = Vec::new();
+        for _ in 0..2 {
+            let message = out_rx.recv().await.expect("a broadcast per provider");
+            let axum::extract::ws::Message::Text(text) = message else {
+                panic!("unexpected broadcast {message:?}");
+            };
+            let v: serde_json::Value = serde_json::from_str(text.as_str()).unwrap();
+            types.push(v["type"].as_str().unwrap_or_default().to_string());
+        }
+        types.sort();
+        assert_eq!(types, ["spotify", "tunein"]);
+    }
+
+    #[tokio::test]
     async fn qobuz_items_from_every_play_route_reach_the_coordinator() {
         let (api, mut rx) = api();
         let v = send(
