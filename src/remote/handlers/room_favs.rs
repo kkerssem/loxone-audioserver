@@ -274,6 +274,7 @@ impl Api {
                 IoCommand::PlayServiceItem {
                     player_id: playerid,
                     id,
+                    start: None,
                 }
             }
             (None, None) => IoCommand::Play(

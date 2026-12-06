@@ -19,7 +19,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 | Power | Input `standby` / select an input | `/power?system=lona\|on` | `powerManagement/standby` | Source register `30`: `+128` off; writing an input wakes it (about 10 s) |
 | Pause | `pause` control (a toggle) | `pause` control (a toggle) | `Stream/Pause` press + release | UPnP `Pause` |
 | Live radio pause | None: stop, then replay `mediaRoles` | None: stop, then `/nowplaying?cmd=play` | Real pause (`beoradio`) | None (HTTP 500): UPnP `Stop`, then `Play` (or the stream again after standby) |
-| Next / previous | Untested | `/nowplaying?cmd=next\|prev` | Not used | Register `31` (`130`/`131`); not used |
+| Next / previous | `player:player/control` `next` / `previous` (not `next_`) | `/nowplaying?cmd=next\|prev` | Not used | Register `31` (`130`/`131`); not used |
 | Seek | `seekTime` control (checked on Naim only) | `seekTime` control | Not used | Not used (live radio only) |
 | Volume | `player:volume` 0–100 | `player:volume` 0–100 | `Level` 0–90, ignored while paused | Register `25` 0–100, `+128` muted |
 | Browse a music service | `getRows` `airable:` (Qobuz under airable; browsed by the audioserver) | `getRows` `qobuz:` | Not known | None: plays stream URLs the audioserver sends (UPnP `SetAVTransportURI`) |

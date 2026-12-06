@@ -743,7 +743,8 @@ mod tests {
     /// Plays a station on a real speaker through its backend (wakes it, starts playback):
     /// `UPNP_LIVE=<host>:<kef_stream800|naim_stream800|beo|kef_legacy> UPNP_STATION=<audiopath>
     /// cargo test live_upnp_radio -- --ignored --nocapture`. With `UPNP_RELAY=http://<host>:7091`
-    /// (a running audioserver) streams are relayed as in the daemon.
+    /// (a running audioserver) streams are relayed as in the daemon, and with `UPNP_PLAY_SECS`
+    /// it plays longer.
     #[tokio::test]
     #[ignore = "needs a real speaker on the LAN; starts playback"]
     async fn live_upnp_radio() {
@@ -778,7 +779,12 @@ mod tests {
             at(),
             backend.play_station(&media).await
         );
-        for _ in 0..4 {
+        // `UPNP_PLAY_SECS`: how long to watch it play (default 4).
+        let secs: u32 = std::env::var("UPNP_PLAY_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(4);
+        for _ in 0..secs {
             show("playing", backend.status().await);
             tokio::time::sleep(Duration::from_secs(1)).await;
         }

@@ -391,12 +391,29 @@ pub fn media_for(id: &str, track: Option<&ItemInfo>) -> Option<Value> {
     Some(media)
 }
 
+/// A track tapped inside an album or playlist: the container plays from it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StartTrack {
+    /// Loxone id of the track (`qobuz:track:<id>`).
+    pub track: String,
+    /// Its position in the list as the Loxone App counts it (from 0).
+    pub position: usize,
+}
+
+/// What a `serviceplay` / `playurl` / `library/play` path plays: an item (normalized Loxone
+/// id), and for a track tapped inside an album or playlist, where in it to start.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayTarget {
+    pub id: String,
+    pub start: Option<StartTrack>,
+}
+
 /// What the Loxone App should play for a `serviceplay` / `playurl` / `library/play` path.
 ///
-/// A track tapped inside an album or playlist (`…/parentpath/<container>/…` or
-/// `…/parentid/<container>/…`) plays that container from the start: the speaker cannot start
-/// a container at a given track. Returns the normalized Loxone id.
-pub fn play_target(rest: &str) -> Option<String> {
+/// A track tapped inside an album or playlist (`…/<track>/parentpath/<container>/<position>`
+/// or `…/parentid/…`) plays that container, starting at the track where the speaker can
+/// ([`StartTrack`]); inside an artist it plays the artist.
+pub fn play_target(rest: &str) -> Option<PlayTarget> {
     let segments: Vec<String> = rest
         .split('/')
         .map(|s| {
@@ -405,6 +422,28 @@ pub fn play_target(rest: &str) -> Option<String> {
                 .unwrap_or_else(|_| s.to_string())
         })
         .collect();
+    let id = play_target_id(&segments)?;
+    let start = start_track(&segments, &id);
+    Some(PlayTarget { id, start })
+}
+
+/// The track before the parent marker and the position after the parent, when the parent is
+/// an album or playlist.
+fn start_track(segments: &[String], parent: &str) -> Option<StartTrack> {
+    if !matches!(item_kind(parent), Some("album" | "playlist")) {
+        return None;
+    }
+    let marker = segments
+        .iter()
+        .position(|s| s == "parentpath" || s == "parentid")?;
+    let track = segments[..marker]
+        .iter()
+        .find_map(|s| normalize_id(s).filter(|id| item_kind(id) == Some("track")))?;
+    let position = segments.get(marker + 2)?.parse().ok()?;
+    Some(StartTrack { track, position })
+}
+
+fn play_target_id(segments: &[String]) -> Option<String> {
     for marker in ["parentpath", "parentid"] {
         if let Some(pos) = segments.iter().position(|s| s == marker) {
             if let Some(parent) = segments.get(pos + 1).and_then(|p| normalize_id(p)) {
@@ -726,30 +765,53 @@ mod tests {
 
     #[test]
     fn play_paths_from_the_app_resolve_to_an_item() {
+        let id = |rest: &str| play_target(rest).map(|t| t.id);
         assert_eq!(
-            play_target("spotify/qobuz/qobuz:album:trrcz9pvaaz6b/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-                .as_deref(),
+            id("spotify/qobuz/qobuz:album:trrcz9pvaaz6b/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ").as_deref(),
             Some("qobuz:album:trrcz9pvaaz6b")
         );
         assert_eq!(
-            play_target("spotify/qobuz/qobuz:playlist:1001/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ")
-                .as_deref(),
+            id("spotify/qobuz/qobuz:playlist:1001/noshuffle/?q&ZW5mb3JjZVVzZXI9dHJ1ZQ").as_deref(),
             Some("qobuz:playlist:1001")
         );
         assert_eq!(
-            play_target("qobuz:track:64868955/noshuffle").as_deref(),
-            Some("qobuz:track:64868955")
+            play_target("qobuz:track:64868955/noshuffle"),
+            Some(PlayTarget {
+                id: "qobuz:track:64868955".into(),
+                start: None
+            })
         );
-        // A track inside a playlist plays the playlist.
+        // A track inside a playlist plays the playlist, from that track.
         assert_eq!(
             play_target(
                 "spotify/qobuz/qobuz:track:44856655/parentpath/qobuz:playlist:1001/21/noshuffle/?q&x"
-            )
-            .as_deref(),
-            Some("qobuz:playlist:1001")
+            ),
+            Some(PlayTarget {
+                id: "qobuz:playlist:1001".into(),
+                start: Some(StartTrack {
+                    track: "qobuz:track:44856655".into(),
+                    position: 21
+                })
+            })
+        );
+        // `library/play/{id}/parentid/{parentid}/{item_number}`, ids url-encoded.
+        assert_eq!(
+            play_target("spotify%3Atrack%3A5/parentid/spotify%3Aalbum%3AA1/0/noshuffle")
+                .and_then(|t| t.start),
+            Some(StartTrack {
+                track: "qobuz:track:5".into(),
+                position: 0
+            })
+        );
+        // Inside an artist, or without a position: no start track.
+        let artist = play_target("qobuz:track:5/parentid/qobuz:artist:9/3").unwrap();
+        assert_eq!((artist.id.as_str(), artist.start), ("qobuz:artist:9", None));
+        assert_eq!(
+            play_target("qobuz:track:5/parentid/qobuz:album:A1").and_then(|t| t.start),
+            None
         );
         assert_eq!(
-            play_target("spotify%3Atrack%3A5/noshuffle").as_deref(),
+            id("spotify%3Atrack%3A5/noshuffle").as_deref(),
             Some("qobuz:track:5")
         );
         assert_eq!(play_target("radio/nouser/tunein:station:s1"), None);

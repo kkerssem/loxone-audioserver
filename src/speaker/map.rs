@@ -6,6 +6,7 @@ use super::{SpeakerPower, SpeakerStatus};
 
 /// Loxone `MediaEnum.AudioType` values.
 const AUDIOTYPE_STREAM: u8 = 1;
+const AUDIOTYPE_PLAYLIST: u8 = 2;
 const AUDIOTYPE_LINEIN: u8 = 3;
 const AUDIOTYPE_AIRPLAY: u8 = 4;
 const AUDIOTYPE_SPOTIFY_CONNECT: u8 = 5;
@@ -57,7 +58,12 @@ pub fn source_label(source: &str) -> String {
 /// Standby and unreachable speakers are reported as stopped with `power` `"off"` /
 /// `"offline"` (the Loxone UI's `ZONE_STATE` values). Volume is carried as the speaker
 /// level; the registry replaces it with the persisted display volume on commit.
-pub fn status_to_player_state(playerid: Playerid, status: &SpeakerStatus) -> PlayerState {
+/// `can_skip`: the speaker has next / previous track ([`super::SpeakerKind::can_skip`]).
+pub fn status_to_player_state(
+    playerid: Playerid,
+    status: &SpeakerStatus,
+    can_skip: bool,
+) -> PlayerState {
     let mut state = PlayerState::idle(playerid);
     state.volume = if status.muted {
         0.0
@@ -79,7 +85,14 @@ pub fn status_to_player_state(playerid: Playerid, status: &SpeakerStatus) -> Pla
     }
 
     let mode = status.mode.clone().unwrap_or(Mode::Stop);
+    let loxone_radio = loxone_radio_audiotype(status);
     state.audiotype = audiotype_for_source(&status.source);
+    if can_skip && state.audiotype == AUDIOTYPE_STREAM && !status.live {
+        // A track (a Qobuz album or playlist): the Loxone App hides next / previous for the
+        // radio type (`canJumpToNextOrPreviousTrack`), so a track on a speaker that skips is
+        // shown as a playlist.
+        state.audiotype = AUDIOTYPE_PLAYLIST;
+    }
     state.title = status.title.clone();
     if state.title.is_empty() && state.audiotype == AUDIOTYPE_LINEIN {
         state.title = source_label(&status.source);
@@ -109,13 +122,37 @@ pub fn status_to_player_state(playerid: Playerid, status: &SpeakerStatus) -> Pla
             state.station = status.title.clone();
         } else {
             state.station = status.station_name.clone();
-            if state.title == state.station {
+            if state.title == state.station && loxone_radio.is_none() {
                 // Nothing about the song: show the station name once.
                 state.title.clear();
             }
         }
     }
+    if let Some(audiotype) = loxone_radio {
+        // A Loxone radio station played through the speaker's renderer: shown as Cast radio is
+        // (`radio::build_radio_player_state`). The Loxone App refreshes the shown station and
+        // cover when the title changes, so an empty title kept showing the previous station.
+        state.audiotype = audiotype;
+        if state.title.is_empty() {
+            state.title = state.station.clone();
+        }
+    }
     state
+}
+
+/// Audio type of a Loxone radio station (TuneIn, custom stream, URL) that the speaker plays
+/// for us; `None` for anything the speaker plays by itself.
+fn loxone_radio_audiotype(status: &SpeakerStatus) -> Option<u8> {
+    use crate::radio::{AUDIOTYPE_CUSTOM_FILE, AUDIOTYPE_RADIO};
+    let audiopath = &status.station.as_ref()?.audiopath;
+    if !crate::radio::is_radio_audiopath(audiopath) {
+        return None;
+    }
+    Some(if audiopath.starts_with("tunein:") {
+        AUDIOTYPE_RADIO
+    } else {
+        AUDIOTYPE_CUSTOM_FILE
+    })
 }
 
 #[cfg(test)]
@@ -149,11 +186,11 @@ mod tests {
             ..playing()
         };
         assert_eq!(
-            status_to_player_state(Playerid(2), &radio).audiopath,
+            status_to_player_state(Playerid(2), &radio, true).audiopath,
             "speaker:radio:0a1b2c3d"
         );
         assert_eq!(
-            status_to_player_state(Playerid(2), &playing()).audiopath,
+            status_to_player_state(Playerid(2), &playing(), true).audiopath,
             ""
         );
         let qobuz = SpeakerStatus {
@@ -161,14 +198,14 @@ mod tests {
             ..playing()
         };
         assert_eq!(
-            status_to_player_state(Playerid(2), &qobuz).audiopath,
+            status_to_player_state(Playerid(2), &qobuz, true).audiopath,
             "qobuz:track:2531160"
         );
     }
 
     #[test]
     fn playing_track_maps_metadata_and_mode() {
-        let state = status_to_player_state(Playerid(2), &playing());
+        let state = status_to_player_state(Playerid(2), &playing(), true);
         assert_eq!(state.playerid, Playerid(2));
         assert_eq!(state.mode, Mode::Play);
         assert_eq!(state.title, "Hey Jude");
@@ -178,7 +215,24 @@ mod tests {
         assert_eq!(state.cover_revision, "77");
         assert_eq!(state.duration, 431);
         assert_eq!(state.time, 12);
-        assert_eq!(state.audiotype, 1);
+        assert_eq!(
+            state.audiotype, AUDIOTYPE_PLAYLIST,
+            "a track: skip buttons shown"
+        );
+        assert_eq!(
+            status_to_player_state(Playerid(2), &playing(), false).audiotype,
+            AUDIOTYPE_STREAM,
+            "a speaker without skip keeps the buttons hidden"
+        );
+        let radio = SpeakerStatus {
+            live: true,
+            ..playing()
+        };
+        assert_eq!(
+            status_to_player_state(Playerid(2), &radio, true).audiotype,
+            AUDIOTYPE_STREAM,
+            "live radio: no skip buttons"
+        );
         assert_eq!(state.power, "on");
         assert!(state.power_state.is_none());
         assert_eq!(state.volume, 34.0);
@@ -190,7 +244,10 @@ mod tests {
             muted: true,
             ..playing()
         };
-        assert_eq!(status_to_player_state(Playerid(1), &status).volume, 0.0);
+        assert_eq!(
+            status_to_player_state(Playerid(1), &status, true).volume,
+            0.0
+        );
     }
 
     #[test]
@@ -199,12 +256,12 @@ mod tests {
             power: SpeakerPower::Standby,
             ..playing()
         };
-        let state = status_to_player_state(Playerid(1), &standby);
+        let state = status_to_player_state(Playerid(1), &standby, true);
         assert_eq!(state.mode, Mode::Stop);
         assert_eq!(state.power, "off");
         assert!(state.title.is_empty());
 
-        let state = status_to_player_state(Playerid(1), &SpeakerStatus::unreachable());
+        let state = status_to_player_state(Playerid(1), &SpeakerStatus::unreachable(), true);
         assert_eq!(state.mode, Mode::Stop);
         assert_eq!(state.power, "offline");
         assert_eq!(state.client_state, "offline");
@@ -216,7 +273,7 @@ mod tests {
             source: "wifi".into(),
             ..Default::default()
         };
-        let state = status_to_player_state(Playerid(1), &idle);
+        let state = status_to_player_state(Playerid(1), &idle, true);
         assert_eq!(state.mode, Mode::Stop);
         assert_eq!(state.power, "on");
         assert!(state.title.is_empty());
@@ -229,7 +286,7 @@ mod tests {
             source: "optical".into(),
             ..Default::default()
         };
-        let state = status_to_player_state(Playerid(1), &tv);
+        let state = status_to_player_state(Playerid(1), &tv, true);
         assert_eq!(state.audiotype, 3);
         assert_eq!(state.title, "Optical");
         assert_eq!(state.mode, Mode::Play);
@@ -255,10 +312,10 @@ mod tests {
             source: "radio".into(),
             ..playing()
         };
-        let state = status_to_player_state(Playerid(4), &radio);
+        let state = status_to_player_state(Playerid(4), &radio, true);
         assert_eq!(state.station, "Radio Paradise Main Mix");
         assert_eq!(state.title, "Radio Paradise Main Mix");
-        assert!(status_to_player_state(Playerid(4), &playing())
+        assert!(status_to_player_state(Playerid(4), &playing(), true)
             .station
             .is_empty());
     }
@@ -272,7 +329,7 @@ mod tests {
             source: "radio".into(),
             ..playing()
         };
-        let state = status_to_player_state(Playerid(4), &radio);
+        let state = status_to_player_state(Playerid(4), &radio, true);
         assert_eq!(state.station, "Radio Paradise Main Mix");
         assert_eq!(state.title, "The The - Cognitive Dissident");
 
@@ -281,8 +338,51 @@ mod tests {
             title: "Radio Paradise Main Mix".into(),
             ..radio
         };
-        let state = status_to_player_state(Playerid(4), &quiet);
+        let state = status_to_player_state(Playerid(4), &quiet, true);
         assert_eq!(state.station, "Radio Paradise Main Mix");
+        assert!(state.title.is_empty());
+    }
+
+    /// A station from the Loxone App, played through the speaker's renderer, is shown as Cast
+    /// radio is: the title carries the station, or the Loxone App keeps showing the previous one.
+    #[test]
+    fn loxone_radio_on_the_speaker_shows_like_cast_radio() {
+        let station = |audiopath: &str| {
+            Some(std::sync::Arc::new(crate::speaker::SpeakerStation {
+                audiopath: audiopath.into(),
+                media: serde_json::json!({ "audiopath": audiopath }),
+            }))
+        };
+        let tunein = SpeakerStatus {
+            live: true,
+            title: "NPO 3FM".into(),
+            station_name: "NPO 3FM".into(),
+            source: "upnp".into(),
+            station: station("tunein:station:s6707"),
+            ..playing()
+        };
+        let state = status_to_player_state(Playerid(4), &tunein, true);
+        assert_eq!(
+            (state.station.as_str(), state.title.as_str()),
+            ("NPO 3FM", "NPO 3FM")
+        );
+        assert_eq!(state.audiotype, crate::radio::AUDIOTYPE_RADIO);
+        assert_eq!(state.audiopath, "tunein:station:s6707");
+
+        let custom = SpeakerStatus {
+            station: station("custom:station:abc"),
+            ..tunein.clone()
+        };
+        let state = status_to_player_state(Playerid(4), &custom, true);
+        assert_eq!(state.audiotype, crate::radio::AUDIOTYPE_CUSTOM_FILE);
+        assert_eq!(state.title, "NPO 3FM");
+
+        // The speaker's own station keeps showing its name once.
+        let own = SpeakerStatus {
+            station: station("speaker:radio:0a1b2c3d"),
+            ..tunein
+        };
+        let state = status_to_player_state(Playerid(4), &own, true);
         assert!(state.title.is_empty());
     }
 
@@ -292,6 +392,6 @@ mod tests {
             position_s: -5,
             ..playing()
         };
-        assert_eq!(status_to_player_state(Playerid(1), &status).time, 0);
+        assert_eq!(status_to_player_state(Playerid(1), &status, true).time, 0);
     }
 }

@@ -64,9 +64,10 @@ impl SpeakerKind {
         matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
-    /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`).
+    /// Whether the backend has next / previous track (Naim `/nowplaying?cmd=next|prev`, KEF
+    /// `player:player/control` `next` / `previous`).
     pub fn can_skip(self) -> bool {
-        matches!(self, Self::NaimStream800)
+        matches!(self, Self::NaimStream800 | Self::KefStream800)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -178,6 +179,8 @@ pub enum SpeakerCommand {
     PlayStation(Arc<serde_json::Value>),
     /// Play an item of a music service the speaker is logged into (its `mediaRoles`).
     PlayItem(Arc<serde_json::Value>),
+    /// Play an album or playlist (its `mediaRoles`) from a track in it.
+    PlayItemFrom(Arc<serde_json::Value>, crate::qobuz::StartTrack),
     /// Next (`true`) or previous track.
     Skip(bool),
 }
@@ -227,6 +230,17 @@ pub trait SpeakerBackend: Send + Sync {
         anyhow::bail!("this speaker cannot play music service items")
     }
 
+    /// Play an album or playlist from `start`; speakers that cannot start a list at a track
+    /// play it from the beginning.
+    async fn play_item_from(
+        &self,
+        media: &serde_json::Value,
+        start: &crate::qobuz::StartTrack,
+    ) -> Result<()> {
+        let _ = start;
+        self.play_item(media).await
+    }
+
     /// Next (`forward`) or previous track.
     async fn skip(&self, forward: bool) -> Result<()> {
         let _ = forward;
@@ -268,6 +282,7 @@ pub trait SpeakerBackend: Send + Sync {
             SpeakerCommand::Seek(seconds) => self.seek(seconds).await,
             SpeakerCommand::PlayStation(media) => self.play_station(&media).await,
             SpeakerCommand::PlayItem(media) => self.play_item(&media).await,
+            SpeakerCommand::PlayItemFrom(media, start) => self.play_item_from(&media, &start).await,
             SpeakerCommand::Skip(forward) => self.skip(forward).await,
         }
     }
@@ -365,7 +380,9 @@ pub(crate) mod fake {
                 SpeakerCommand::SetVolume(level) => status.volume = level,
                 SpeakerCommand::Seek(seconds) => status.position_s = i64::from(seconds),
                 SpeakerCommand::Skip(_) => {}
-                SpeakerCommand::PlayStation(_) | SpeakerCommand::PlayItem(_) => {
+                SpeakerCommand::PlayStation(_)
+                | SpeakerCommand::PlayItem(_)
+                | SpeakerCommand::PlayItemFrom(..) => {
                     status.power = SpeakerPower::On;
                     status.mode = Some(Mode::Play);
                 }
@@ -421,6 +438,16 @@ pub(crate) mod fake {
         }
         async fn play_item(&self, media: &serde_json::Value) -> Result<()> {
             self.record(SpeakerCommand::PlayItem(Arc::new(media.clone())))
+        }
+        async fn play_item_from(
+            &self,
+            media: &serde_json::Value,
+            start: &crate::qobuz::StartTrack,
+        ) -> Result<()> {
+            self.record(SpeakerCommand::PlayItemFrom(
+                Arc::new(media.clone()),
+                start.clone(),
+            ))
         }
         async fn skip(&self, forward: bool) -> Result<()> {
             self.record(SpeakerCommand::Skip(forward))

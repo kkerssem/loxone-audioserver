@@ -183,11 +183,16 @@ pub async fn run(
             IoCommand::QobuzAvailable(reply) => {
                 let _ = reply.send(qobuz::browse_backend(&speaker_manager).is_some());
             }
-            IoCommand::PlayServiceItem { player_id, id } => {
+            IoCommand::PlayServiceItem {
+                player_id,
+                id,
+                start,
+            } => {
                 voice.note_transport(player_id);
                 qobuz::play_item(
                     player_id,
                     &id,
+                    start,
                     &speaker_manager,
                     &mut cast_manager,
                     &mut registry,

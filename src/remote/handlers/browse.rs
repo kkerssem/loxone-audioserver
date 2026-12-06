@@ -335,11 +335,12 @@ impl Api {
         result_name: &str,
     ) -> anyhow::Result<String> {
         let Some(id) = crate::radio::parse_serviceplay_item_id(rest) else {
-            if let Some(id) = crate::qobuz::play_target(rest) {
+            if let Some(target) = crate::qobuz::play_target(rest) {
                 self.sender
                     .send(IoCommand::PlayServiceItem {
                         player_id: playerid,
-                        id,
+                        id: target.id,
+                        start: target.start,
                     })
                     .await?;
             } else {
@@ -368,17 +369,23 @@ impl Api {
             .context("Missing parameter playerid")?
             .parse()?;
         let id = params.get("id").context("Missing parameter id")?;
-        // A track inside an album or playlist (`parentid`) plays that container.
-        let target = params
-            .get("parentid")
-            .and_then(crate::qobuz::play_target)
-            .or_else(|| crate::qobuz::play_target(id));
+        // A track inside an album or playlist (`parentid`, `item_number`) plays that container
+        // from the track.
+        let target = match (params.get("parentid"), params.get("item_number")) {
+            (Some(parent), Some(position)) => {
+                crate::qobuz::play_target(&format!("{id}/parentid/{parent}/{position}"))
+            }
+            (Some(parent), None) => crate::qobuz::play_target(parent),
+            _ => None,
+        }
+        .or_else(|| crate::qobuz::play_target(id));
         match target {
-            Some(id) => {
+            Some(target) => {
                 self.sender
                     .send(IoCommand::PlayServiceItem {
                         player_id: playerid,
-                        id,
+                        id: target.id,
+                        start: target.start,
                     })
                     .await?
             }
