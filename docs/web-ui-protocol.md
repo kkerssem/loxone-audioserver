@@ -962,7 +962,7 @@ The App sends item ids back as `qobuz:…`, `spotify:…` or `spotify@qobuz:…`
 
 **Search.** The speaker's `qobuz:/search/{tracks,albums,artists,playlists}?query=…` folders, one request per category, asked at once. The speaker does not decode the query inside its path, so it goes in raw, with `&`, `#`, `?`, `=` and `+` turned into spaces.
 
-**Playing.** An album, playlist or artist plays from `{"type":"container","path":…,"containerPlayable":true}`. A track needs `mediaData.metaData.prePlayPath` (`qobuz:/preplay?id=…`) and shows no title unless the `mediaRoles` carries one, so tracks seen while browsing are remembered. A track tapped inside an album or playlist (`parentpath` / `parentid`) plays that container from the start. Cast radio on the zone is stopped first. While a Qobuz track plays, the zone's `audiopath` is `qobuz:track:<id>`.
+**Playing.** An album, playlist or artist plays from `{"type":"container","path":…,"containerPlayable":true}`. A track needs `mediaData.metaData.prePlayPath` (`qobuz:/preplay?id=…`) and shows no title unless the `mediaRoles` carries one, so tracks seen while browsing are remembered. A track tapped inside an album or playlist (`…/<track>/parentpath/<container>/<position>`, or `parentid`) plays that container: a KEF W2 from that track (`itemInContainer` at the index, after finding the track within a few rows of the App's position, which counts from 0), a Naim from the start. Cast radio on the zone is stopped first. While a Qobuz track plays, the zone's `audiopath` is `qobuz:track:<id>`.
 
 ---
 

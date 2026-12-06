@@ -288,10 +288,12 @@ pub enum IoCommand {
         speakers: Vec<crate::speaker::DiscoveredSpeaker>,
         reply: oneshot::Sender<crate::coordinator::DiagnosisReport>,
     },
-    /// Play a Qobuz item (`qobuz:album:…`, `qobuz:track:…`, …) on the zone's speaker.
+    /// Play a Qobuz item (`qobuz:album:…`, `qobuz:track:…`, …) on the zone's speaker; an album
+    /// or playlist from `start` when a track inside it was tapped.
     PlayServiceItem {
         player_id: Playerid,
         id: String,
+        start: Option<crate::qobuz::StartTrack>,
     },
     /// Whether a speaker that can browse Qobuz is bound (the music service is offered).
     QobuzAvailable(oneshot::Sender<bool>),
@@ -812,7 +814,7 @@ mod tests {
 
     fn played(command: Option<super::IoCommand>) -> (usize, String) {
         match command {
-            Some(super::IoCommand::PlayServiceItem { player_id, id }) => (player_id.0, id),
+            Some(super::IoCommand::PlayServiceItem { player_id, id, .. }) => (player_id.0, id),
             other => panic!("expected a qobuz play, got {other:?}"),
         }
     }
@@ -837,7 +839,23 @@ mod tests {
         )
         .await;
         assert_eq!(v["play_result"], json!([]));
-        assert_eq!(played(rx.recv().await), (4, "qobuz:playlist:P1".into()));
+        match rx.recv().await {
+            Some(super::IoCommand::PlayServiceItem {
+                player_id,
+                id,
+                start,
+            }) => {
+                assert_eq!((player_id.0, id.as_str()), (4, "qobuz:playlist:P1"));
+                assert_eq!(
+                    start,
+                    Some(crate::qobuz::StartTrack {
+                        track: "qobuz:track:T2".into(),
+                        position: 3
+                    })
+                );
+            }
+            other => panic!("expected a qobuz play, got {other:?}"),
+        }
 
         send(&api, "audio/4/library/play/qobuz:album:A2").await;
         assert_eq!(played(rx.recv().await), (4, "qobuz:album:A2".into()));

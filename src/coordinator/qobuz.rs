@@ -257,6 +257,7 @@ pub(crate) async fn search_category(
 pub(crate) fn plan_play_item(
     bound_kind: Option<SpeakerKind>,
     id: &str,
+    start: Option<qobuz::StartTrack>,
 ) -> Result<Vec<SpeakerCommand>, &'static str> {
     let Some(kind) = bound_kind else {
         return Err("no speaker bound to zone");
@@ -269,7 +270,10 @@ pub(crate) fn plan_play_item(
         return Err("not a qobuz item");
     };
     // No separate power-on: the speaker wakes itself before it plays the item.
-    Ok(vec![SpeakerCommand::PlayItem(Arc::new(media))])
+    Ok(vec![match start {
+        Some(start) => SpeakerCommand::PlayItemFrom(Arc::new(media), start),
+        None => SpeakerCommand::PlayItem(Arc::new(media)),
+    }])
 }
 
 /// Play a Qobuz item on the zone's speaker. Cast radio playing on the zone is stopped first,
@@ -278,6 +282,7 @@ pub(crate) fn plan_play_item(
 pub(crate) async fn play_item(
     playerid: Playerid,
     id: &str,
+    start: Option<qobuz::StartTrack>,
     manager: &SpeakerManager,
     cast_manager: &mut CastPlaybackManager,
     registry: &mut ZoneRegistry,
@@ -286,7 +291,7 @@ pub(crate) async fn play_item(
     cover_proxy_base: &str,
     events: &broadcast::Sender<IoEvent>,
 ) {
-    let commands = match plan_play_item(manager.kind(playerid.0), id) {
+    let commands = match plan_play_item(manager.kind(playerid.0), id, start) {
         Ok(commands) => commands,
         Err(reason) => {
             warn!(player_id = playerid.0, item = %id, reason = %reason, "qobuz item not played");
@@ -374,25 +379,41 @@ mod tests {
     #[test]
     fn items_play_only_on_a_speaker_logged_into_qobuz() {
         // Also from standby: the speaker wakes itself before it plays the item.
-        let plan = plan_play_item(Some(SpeakerKind::NaimStream800), "qobuz:album:A1").unwrap();
+        let plan =
+            plan_play_item(Some(SpeakerKind::NaimStream800), "qobuz:album:A1", None).unwrap();
         assert!(matches!(plan.as_slice(), [SpeakerCommand::PlayItem(m)]
             if m["path"] == "qobuz:/album?id=A1"));
         // A KEF plays it too; the backend finds the item under its airable service.
-        let plan = plan_play_item(Some(SpeakerKind::KefStream800), "qobuz:album:A1").unwrap();
+        let plan = plan_play_item(Some(SpeakerKind::KefStream800), "qobuz:album:A1", None).unwrap();
         assert!(matches!(plan.as_slice(), [SpeakerCommand::PlayItem(_)]));
         for kind in [SpeakerKind::KefLegacy, SpeakerKind::Beo] {
             assert_eq!(
-                plan_play_item(Some(kind), "qobuz:album:A1"),
+                plan_play_item(Some(kind), "qobuz:album:A1", None),
                 Err("speaker cannot play qobuz")
             );
         }
         assert_eq!(
-            plan_play_item(None, "qobuz:album:A1"),
+            plan_play_item(None, "qobuz:album:A1", None),
             Err("no speaker bound to zone")
         );
         assert_eq!(
-            plan_play_item(Some(SpeakerKind::NaimStream800), "tunein:s1"),
+            plan_play_item(Some(SpeakerKind::NaimStream800), "tunein:s1", None),
             Err("not a qobuz item")
+        );
+        // A track tapped inside a playlist: the backend starts the list there if it can.
+        let start = qobuz::StartTrack {
+            track: "qobuz:track:T3".into(),
+            position: 2,
+        };
+        let plan = plan_play_item(
+            Some(SpeakerKind::KefStream800),
+            "qobuz:playlist:P1",
+            Some(start.clone()),
+        )
+        .unwrap();
+        assert!(
+            matches!(plan.as_slice(), [SpeakerCommand::PlayItemFrom(m, s)]
+            if m["path"] == "qobuz:/playlist?id=P1" && *s == start)
         );
     }
 
@@ -598,6 +619,7 @@ mod tests {
         play_item(
             Playerid(2),
             "spotify:album:A1",
+            None,
             &manager,
             &mut cast_manager,
             &mut registry,
@@ -611,6 +633,7 @@ mod tests {
         play_item(
             Playerid(9),
             "qobuz:album:A1",
+            None,
             &manager,
             &mut cast_manager,
             &mut registry,
