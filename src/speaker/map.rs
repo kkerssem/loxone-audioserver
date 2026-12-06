@@ -2,7 +2,7 @@
 
 use crate::player_state::{Mode, PlayerState, Playerid};
 
-use super::{SpeakerPower, SpeakerStatus};
+use super::{RepeatMode, SpeakerPower, SpeakerStatus};
 
 /// Loxone `MediaEnum.AudioType` values.
 const AUDIOTYPE_STREAM: u8 = 1;
@@ -82,6 +82,14 @@ pub fn status_to_player_state(
             return state;
         }
         SpeakerPower::On => {}
+    }
+    if let Some(mode) = status.play_mode {
+        state.plrepeat = match mode.repeat {
+            RepeatMode::Off => 0,
+            RepeatMode::All => 1,
+            RepeatMode::One => 3,
+        };
+        state.plshuffle = u8::from(mode.shuffle);
     }
 
     let mode = status.mode.clone().unwrap_or(Mode::Stop);
@@ -290,6 +298,23 @@ mod tests {
         assert_eq!(state.audiotype, 3);
         assert_eq!(state.title, "Optical");
         assert_eq!(state.mode, Mode::Play);
+    }
+
+    #[test]
+    fn play_mode_becomes_repeat_and_shuffle() {
+        let state = |repeat, shuffle| {
+            let status = SpeakerStatus {
+                play_mode: Some(crate::speaker::PlayMode { repeat, shuffle }),
+                ..playing()
+            };
+            let s = status_to_player_state(Playerid(2), &status, true);
+            (s.plrepeat, s.plshuffle)
+        };
+        assert_eq!(state(RepeatMode::Off, false), (0, 0));
+        assert_eq!(state(RepeatMode::All, true), (1, 1));
+        assert_eq!(state(RepeatMode::One, false), (3, 0));
+        let unknown = status_to_player_state(Playerid(2), &playing(), true);
+        assert_eq!((unknown.plrepeat, unknown.plshuffle), (0, 0));
     }
 
     #[test]

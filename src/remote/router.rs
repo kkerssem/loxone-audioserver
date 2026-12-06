@@ -322,6 +322,16 @@ fn build_remote_router() -> matchit::Router<Command> {
     );
     insert_route(&mut router, "audio/{playerid}/shuffle/0", Command::Shuffle);
     insert_route(&mut router, "audio/{playerid}/shuffle/1", Command::Shuffle);
+    insert_route(
+        &mut router,
+        "audio/{playerid}/shuffle/enable",
+        Command::Shuffle,
+    );
+    insert_route(
+        &mut router,
+        "audio/{playerid}/shuffle/disable",
+        Command::Shuffle,
+    );
     insert_route(&mut router, "audio/{playerid}/shuffle", Command::Shuffle);
     insert_route(
         &mut router,
@@ -578,10 +588,13 @@ mod tests {
                 .value,
             &Command::PlaylistPlay
         );
-        assert_eq!(
-            router.at("audio/1/shuffle/1").unwrap().value,
-            &Command::Shuffle
-        );
+        for shuffle in [
+            "audio/1/shuffle/1",
+            "audio/1/shuffle/enable",
+            "audio/1/shuffle/disable",
+        ] {
+            assert_eq!(router.at(shuffle).unwrap().value, &Command::Shuffle);
+        }
     }
 
     #[test]

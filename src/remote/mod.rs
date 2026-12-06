@@ -311,13 +311,13 @@ pub enum IoCommand {
         max_items: usize,
         sender: oneshot::Sender<BrowseResult>,
     },
-    #[allow(dead_code)]
+    /// `audio/{id}/repeat/{0|1|3}`: off, the list, the track.
     Repeat(Playerid, Repeat),
     Status(Playerid, oneshot::Sender<PlayerState>),
     AllPlayerStatus(oneshot::Sender<Vec<PlayerState>>),
-    /// `None` = toggle current shuffle; `Some` = explicit on/off (`shuffle/0`, `shuffle/1`).
-    /// `None` toggles; no backend applies shuffle yet (the KEF/Naim API has `playMode`).
-    Shuffle(Playerid, #[allow(dead_code)] Option<bool>),
+    /// `None` = toggle current shuffle; `Some` = explicit on/off (`shuffle/0|1`,
+    /// `shuffle/enable|disable`).
+    Shuffle(Playerid, Option<bool>),
     Volume(Playerid, crate::zone_transport::VolumeStep),
     /// Raw + parsed `setconfig` payload.
     LoxoneSetConfig {

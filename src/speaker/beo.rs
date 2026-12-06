@@ -147,6 +147,8 @@ impl BeoState {
             // B&O radio is not replayed from a description yet.
             station: None,
             track_path: String::new(),
+            // Repeat and shuffle are not read from the B&O yet.
+            play_mode: None,
         }
     }
 }

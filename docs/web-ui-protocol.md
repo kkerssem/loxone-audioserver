@@ -680,7 +680,7 @@ Handlers live in [`zone_transport.rs`](../src/zone_transport.rs) (7095 via minis
 | `audio/{id}/queueplus` | `queueplus_result: []` | `IoCommand::Next` | skip track | **7095** | **Confirmed** `QUEUE.NEXT` |
 | `audio/{id}/queueminus` | `queueminus_result: []` | `IoCommand::Previous` | previous | **7095** | **Confirmed** `QUEUE.PREV` |
 | `audio/{id}/repeat/{mode}` | `repeat_result: []` | `IoCommand::Repeat` | repeat mode | **7091** | **Confirmed** `REPEAT.*` |
-| `audio/{id}/shuffle` | `shuffle_result: []` | `IoCommand::Shuffle` | shuffle toggle | — | **Confirmed** `SHUFFLE.ON/OFF` |
+| `audio/{id}/shuffle` (+ `/0`, `/1`, `/enable`, `/disable`) | `shuffle_result: []` | `IoCommand::Shuffle` | shuffle toggle / off / on; the App's button sends `enable` / `disable` | — | **Confirmed** `SHUFFLE.ON/OFF` |
 | `audio/{id}/loudness` | `loudness_result: <boolean>` | Read per-zone preference ([`zone_audio_prefs.rs`](../src/zone_audio_prefs.rs)) | `GetLoudnessSchema` | **7091** | **Confirmed** `comps.js` `GetLoudnessSchema` |
 | `audio/{id}/loudness/0`, `…/1` | `loudness_result: <boolean>` | Set preference (0 = off, 1 = on) | `SetLoudnessSchema` | **7091** | **Confirmed** `comps.js` `SetLoudnessSchema` |
 
@@ -941,6 +941,7 @@ Qobuz is browsed and played through a speaker logged into Qobuz (a Naim Mu-so 2n
 | `audio/cfg/search/spotify/qobuz/{kind}/{query}/{start}/{max}` | `search_reply_result: [{"results":[{"where":"spotify","user":"qobuz","tag":kind,"totalitems","items"}]}]`; item ids use the `spotify:` prefix |
 | `audio/{id}/roomfav/play/{fav}` | A favorite with a `qobuz:` / `spotify:` item audiopath plays like `serviceplay`; its title and cover are sent along for a track |
 | `audio/{id}/queueplus`, `queueminus` (skip buttons) | Naim `/nowplaying?cmd=next\|prev`, KEF W2 `next` / `previous` while a track list plays; nothing on other speakers |
+| `audio/{id}/repeat/{0\|1\|3}`, `audio/{id}/shuffle/…` | The speaker's `playMode` (repeat off / list / track, shuffle) on a Naim and a KEF W2 (on KEF firmware 3.0 signed on port 4430); `plrepeat` / `plshuffle` show the speaker's setting |
 
 **Folder ids.** The root (`start`, `noUser`, …) answers empty: the App builds the Spotify start page from fixed ids.
 

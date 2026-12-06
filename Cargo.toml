@@ -21,6 +21,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+# SHA-256, HMAC and random bytes for the KEF authenticated API (already rustls's provider).
+aws-lc-rs = "1"
 
 # Miniserver / remote protocol stack
 matchit = { version = "0.9", optional = true }
