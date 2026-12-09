@@ -1240,6 +1240,15 @@ mod tests {
             assert_eq!(state.station, "Radio Paradise Main Mix");
             assert_eq!(state.audiopath, "speaker:radio:1234abcd");
             assert!(state.cover_url.contains("/cors-proxy?url="));
+            // What Status answers an app that connects now: the station, not an idle shell
+            // rebuilt from the backends.
+            let snapshot = registry.snapshot(Playerid(2));
+            assert_eq!(snapshot.station, "Radio Paradise Main Mix");
+            assert!(!super::super::status::needs_backend_refresh(
+                &registry,
+                Playerid(2),
+                &snapshot
+            ));
 
             // A zone bound to another kind of speaker since then shows nothing.
             publish_speaker_status(

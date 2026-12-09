@@ -64,6 +64,20 @@ pub(crate) async fn all_player_states(
 /// Budget for one zone's state in `IoCommand::Statuses`.
 pub(crate) const ZONE_STATUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// A stopped zone that shows nothing: the registry slot is empty, so Status asks the backends.
+/// A sleeping speaker's zone that shows its last station has a `station` but no `title`; it is
+/// not empty, and refreshing it would replace the station with an idle shell.
+pub(crate) fn needs_backend_refresh(
+    registry: &ZoneRegistry,
+    playerid: Playerid,
+    state: &PlayerState,
+) -> bool {
+    state.title.is_empty()
+        && state.station.is_empty()
+        && matches!(state.mode, Mode::Stop)
+        && !registry.is_cast_owned(playerid)
+}
+
 /// One zone's state for `Status`: the registry snapshot, or, while its slot is empty, what the
 /// backends report (which seeds the registry).
 pub(crate) async fn zone_status(
@@ -76,10 +90,7 @@ pub(crate) async fn zone_status(
     cast_manager: &CastPlaybackManager,
 ) -> PlayerState {
     let mut state = registry.snapshot(playerid);
-    if state.title.is_empty()
-        && matches!(state.mode, Mode::Stop)
-        && !registry.is_cast_owned(playerid)
-    {
+    if needs_backend_refresh(registry, playerid, &state) {
         state = refresh_zone_from_backends(
             playerid,
             zones,
@@ -140,6 +151,25 @@ mod tests {
     use super::*;
     use crate::player_state::{Mode, Playerid};
     use crate::zone_registry::ZoneRegistry;
+
+    #[test]
+    fn a_sleeping_zone_showing_its_last_station_is_not_refreshed() {
+        let registry = ZoneRegistry::new();
+        let empty = PlayerState::idle(Playerid(1));
+        assert!(needs_backend_refresh(&registry, Playerid(1), &empty));
+        // A station from the speaker's own app: the last played item has a station, no title.
+        let station = PlayerState {
+            station: "Radio 538".into(),
+            power: "off".into(),
+            ..empty.clone()
+        };
+        assert!(!needs_backend_refresh(&registry, Playerid(1), &station));
+        let track = PlayerState {
+            title: "Song".into(),
+            ..empty
+        };
+        assert!(!needs_backend_refresh(&registry, Playerid(1), &track));
+    }
 
     #[test]
     fn seed_registry_from_status_sets_external_source_for_playing() {
