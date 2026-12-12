@@ -200,6 +200,12 @@ async fn sort_connection(
             debug!(port, %peer, "tls connection accepted");
             Some(MaybeTls::Tls(Box::new(tls)))
         }
+        // The App's try of `wss://…dyndns.loxonecloud.com:7091` checks for Loxone's own
+        // certificate and then falls back to plain `ws://`: expected, so only at debug.
+        Ok(Err(e)) if client_refused_certificate(&e) => {
+            debug!(port, %peer, error = %e, "tls handshake refused our certificate");
+            None
+        }
         Ok(Err(e)) => {
             warn!(port, %peer, error = %e, "tls handshake failed");
             None
@@ -209,6 +215,19 @@ async fn sort_connection(
             None
         }
     }
+}
+
+/// Whether the client ended the handshake because it does not trust our certificate.
+fn client_refused_certificate(error: &io::Error) -> bool {
+    use rustls::AlertDescription::{BadCertificate, CertificateUnknown, UnknownCA};
+    matches!(
+        error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<rustls::Error>()),
+        Some(rustls::Error::AlertReceived(
+            CertificateUnknown | BadCertificate | UnknownCA
+        ))
+    )
 }
 
 #[cfg(test)]
@@ -308,6 +327,56 @@ mod tests {
             assert!(secure.starts_with("HTTP/1.1 200"), "{secure}");
             assert!(secure.ends_with("hello"));
         }
+    }
+
+    #[test]
+    fn only_a_refused_certificate_counts_as_refused() {
+        use rustls::AlertDescription;
+        let alert = |a| io::Error::new(io::ErrorKind::InvalidData, rustls::Error::AlertReceived(a));
+        assert!(client_refused_certificate(&alert(
+            AlertDescription::CertificateUnknown
+        )));
+        assert!(client_refused_certificate(&alert(
+            AlertDescription::UnknownCA
+        )));
+        assert!(client_refused_certificate(&alert(
+            AlertDescription::BadCertificate
+        )));
+        assert!(!client_refused_certificate(&alert(
+            AlertDescription::HandshakeFailure
+        )));
+        assert!(!client_refused_certificate(&io::Error::new(
+            io::ErrorKind::InvalidData,
+            rustls::Error::General("x".into())
+        )));
+        assert!(!client_refused_certificate(&io::Error::from(
+            io::ErrorKind::ConnectionReset
+        )));
+    }
+
+    /// A client that checks certificates (the App's cloud-name try) is told so by rustls the
+    /// way [`client_refused_certificate`] recognises.
+    #[tokio::test]
+    async fn a_checking_client_refuses_the_self_signed_certificate() {
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = tcp.local_addr().unwrap();
+        let acceptor = self_signed_acceptor(vec!["audioserver".into()]).unwrap();
+        let server = tokio::spawn(async move {
+            let (stream, _) = tcp.accept().await.unwrap();
+            acceptor.accept(stream).await.err()
+        });
+        let config = rustls::ClientConfig::builder()
+            .with_root_certificates(rustls::RootCertStore::empty())
+            .with_no_client_auth();
+        let _ = TlsConnector::from(Arc::new(config))
+            .connect(
+                ServerName::try_from("audioserver").unwrap(),
+                TcpStream::connect(addr).await.unwrap(),
+            )
+            .await;
+        let error = server.await.unwrap().expect("handshake fails");
+        assert!(client_refused_certificate(&error), "{error}");
     }
 
     #[tokio::test]
