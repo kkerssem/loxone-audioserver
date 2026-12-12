@@ -123,6 +123,12 @@ async fn ws_handler(ws: WebSocketUpgrade, State(app_state): State<AppState>) -> 
 fn relay_routes() -> Router<AppState> {
     Router::new()
         .route("/cors-proxy", get(cors_proxy_handler))
+        // The same relay where the 17.x App also finds it through the Miniserver
+        // (`/proxy/{uuid}/imgcache/…` arrives here over TLS without its prefix).
+        .route(
+            crate::zone_enrich::IMGCACHE_RELAY_PATH,
+            get(cors_proxy_handler),
+        )
         .route(
             &format!("{STREAM_RELAY_PATH}/{{sig}}"),
             get(stream_relay_handler),
@@ -950,6 +956,17 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cover.headers()["content-type"], "image/jpeg");
+
+        // The same cover on the `imgcache` path the App retries through the Miniserver (it
+        // drops `viaproxy` there; a direct load keeps it).
+        let relayed = crate::zone_enrich::proxied_cover_url(&base, &logo, "x")
+            .replace("/cors-proxy?", "/imgcache/cors-proxy?");
+        for url in [relayed.clone(), format!("{relayed}&viaproxy=some-uuid")] {
+            let cover = reqwest::get(url).await.unwrap();
+            assert_eq!(cover.status(), StatusCode::OK);
+            assert_eq!(cover.headers()["access-control-allow-origin"], "*");
+            assert_eq!(cover.bytes().await.unwrap().as_ref(), PNG);
+        }
     }
 
     /// The relay fetches only URLs the audioserver signed: not another host, not the bare

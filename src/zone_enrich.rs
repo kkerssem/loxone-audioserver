@@ -4,16 +4,61 @@ use crate::loxone_config::LoxoneRuntimeState;
 use crate::player_state::{enrich_for_loxone_ui, PlayerState, Playerid};
 use crate::zone_equalizer::{bands_to_settings_string, get_bands};
 
-/// `url` through the 7091 cors-proxy at `base`, signed ([`crate::proxy_sign`]); `id` names
-/// the cover (the album, or `x`).
+/// The cover relay path the 17.x App can also reach through the Miniserver: a cover whose
+/// path holds `imgcache` and that fails to load directly is asked for again at
+/// `{connection}/proxy/{viaproxy}{path}`, which the Miniserver relays to 7091 over TLS. That
+/// is the only way a cover loads in the Web UI over HTTPS or in the App away from home. See
+/// [docs/web-ui-protocol.md](../docs/web-ui-protocol.md#album-art-coverurl-and-cors-proxy).
+pub const IMGCACHE_RELAY_PATH: &str = "/imgcache/cors-proxy";
+
+/// This audioserver's uuid in the Miniserver's structure (`uuid` in `setconfig`), the
+/// `viaproxy` of cover URLs; set only while the admin page serves port 80, where the
+/// port-less cover URL lands on the LAN.
+static COVER_VIAPROXY: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Sets (or clears) the `viaproxy` uuid of cover URLs built from now on.
+pub fn set_cover_viaproxy(uuid: Option<&str>) {
+    let uuid = uuid.map(str::trim).filter(|u| !u.is_empty());
+    let serves_port_80 = crate::admin::Settings::port_from_init() == Some(80);
+    *COVER_VIAPROXY.write().unwrap_or_else(|e| e.into_inner()) =
+        uuid.filter(|_| serves_port_80).map(str::to_string);
+}
+
+fn cover_viaproxy() -> Option<String> {
+    COVER_VIAPROXY
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// `url` through the cors-proxy at `base`, signed ([`crate::proxy_sign`]); `id` names the
+/// cover (the album, or `x`).
 pub fn proxied_cover_url(base: &str, url: &str, id: &str) -> String {
-    format!(
-        "{}/cors-proxy?url={}&id={}&sig={}",
-        base,
+    cover_url_for(base, url, id, cover_viaproxy().as_deref())
+}
+
+/// The cover URL for `viaproxy`: with one, `http://{host}/imgcache/cors-proxy?…&viaproxy=…`
+/// with no port, because the App takes the port of its Miniserver retry from the cover URL
+/// when its own connection has none (HTTPS on 443); without, `{base}/cors-proxy?…`.
+fn cover_url_for(base: &str, url: &str, id: &str, viaproxy: Option<&str>) -> String {
+    let query = format!(
+        "url={}&id={}&sig={}",
         urlencoding::encode(url),
         urlencoding::encode(id),
         crate::proxy_sign::sign(url)
-    )
+    );
+    let portless = |base: &str| {
+        let mut parsed = reqwest::Url::parse(base).ok()?;
+        parsed.set_port(None).ok()?;
+        Some(parsed.as_str().trim_end_matches('/').to_string())
+    };
+    match viaproxy.and_then(|uuid| Some((portless(base)?, uuid))) {
+        Some((host, uuid)) => format!(
+            "{host}{IMGCACHE_RELAY_PATH}?{query}&viaproxy={}",
+            urlencoding::encode(uuid)
+        ),
+        None => format!("{base}/cors-proxy?{query}"),
+    }
 }
 
 /// The `url` target of a cover URL through our cors-proxy, and whether its `sig` is valid;
@@ -135,6 +180,43 @@ mod tests {
             .cover_url
             .starts_with("http://192.168.1.50:7091/cors-proxy?url="));
         assert!(state.cover_url.contains("id=Album"));
+    }
+
+    /// With the audioserver's uuid the cover takes the `imgcache` path the 17.x App retries
+    /// through the Miniserver, with no port so the retry keeps the Miniserver's own port.
+    #[test]
+    fn a_cover_with_viaproxy_is_portless_on_the_imgcache_path() {
+        let url = cover_url_for(
+            "http://192.168.1.50:7091",
+            "https://cdn/a.jpg",
+            "Album",
+            Some("20b716cd-039b-d26e-ffff8d4e3d0e32ae"),
+        );
+        let sig = crate::proxy_sign::sign("https://cdn/a.jpg");
+        assert_eq!(
+            url,
+            format!(
+                "http://192.168.1.50/imgcache/cors-proxy?url=https%3A%2F%2Fcdn%2Fa.jpg&id=Album&sig={sig}&viaproxy=20b716cd-039b-d26e-ffff8d4e3d0e32ae"
+            )
+        );
+        // Still recognised as our signed relay: not wrapped again, read back as itself.
+        assert_eq!(stored_cover(&url), url);
+        let mut state = PlayerState::idle(Playerid(1));
+        state.cover_url = url.clone();
+        apply_cover_proxy(&mut state, Some("http://192.168.1.50:7091"));
+        assert_eq!(state.cover_url, url);
+        assert_eq!(
+            crate::qobuz::unproxied_cover(&url),
+            "https://cdn/a.jpg",
+            "the original cover is still read back from the relay URL"
+        );
+    }
+
+    #[test]
+    fn a_cover_without_viaproxy_keeps_the_7091_url() {
+        let url = cover_url_for("http://192.168.1.50:7091", "https://cdn/a.jpg", "x", None);
+        assert!(url.starts_with("http://192.168.1.50:7091/cors-proxy?url="));
+        assert!(!url.contains("viaproxy"));
     }
 
     #[test]

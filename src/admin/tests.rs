@@ -386,3 +386,23 @@ async fn status_and_binding_through_the_coordinator() {
         .unwrap();
     assert_eq!(response.status(), 400);
 }
+
+/// A cover asked for on the admin port (the App's direct load of a port-less cover URL) is
+/// sent to the same relay on 7091 of our own host, query and all, without a login.
+#[test]
+fn an_imgcache_cover_is_redirected_to_7091() {
+    let uri: axum::http::Uri =
+        "/imgcache/cors-proxy?url=https%3A%2F%2Fcdn%2Fa.jpg&id=x&sig=ab&viaproxy=u"
+            .parse()
+            .unwrap();
+    let response = super::imgcache_redirect("192.168.1.50", &uri);
+    assert_eq!(
+        response.status(),
+        axum::http::StatusCode::TEMPORARY_REDIRECT
+    );
+    assert_eq!(
+        response.headers()["location"],
+        "http://192.168.1.50:7091/imgcache/cors-proxy?url=https%3A%2F%2Fcdn%2Fa.jpg&id=x&sig=ab&viaproxy=u"
+    );
+    assert_eq!(response.headers()["access-control-allow-origin"], "*");
+}

@@ -162,10 +162,35 @@ pub(crate) async fn start(port: u16, app_config: AppConfig, from_api: mpsc::Send
         }
     };
     info!(port, api = "admin", "admin page listening");
-    let app: Router = router(app_config, from_api);
+    let relay_host = app_config.public_host.clone();
+    let app: Router = router(app_config, from_api)
+        // Outside the login: the App loads covers here (no port in their URL).
+        .route(
+            crate::zone_enrich::IMGCACHE_RELAY_PATH,
+            get(move |uri: axum::http::Uri| async move { imgcache_redirect(&relay_host, &uri) }),
+        );
     if let Err(e) = axum::serve(listener, app).await {
         error!(port, api = "admin", error = %e, "admin page stopped");
     }
+}
+
+/// A cover asked for on this port (the App's direct try of a port-less cover URL) goes to
+/// the same relay on 7091. The host is ours, never the request's `Host`.
+fn imgcache_redirect(public_host: &str, uri: &axum::http::Uri) -> Response {
+    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
+    let location = format!(
+        "{}{}{query}",
+        crate::net_util::cover_proxy_base_url(public_host),
+        crate::zone_enrich::IMGCACHE_RELAY_PATH
+    );
+    (
+        StatusCode::TEMPORARY_REDIRECT,
+        [
+            (header::LOCATION, location),
+            (header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".to_string()),
+        ],
+    )
+        .into_response()
 }
 
 // ---------- login ----------
