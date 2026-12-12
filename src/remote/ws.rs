@@ -57,12 +57,7 @@ async fn serve(
     let tls_names = vec![app_config.hostname.clone(), app_config.public_host.clone()];
     let app_state = AppState {
         app_config,
-        // No overall timeout: a relayed radio stream runs for hours.
-        client: Client::builder()
-            .connect_timeout(RELAY_CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::limited(5))
-            .build()
-            .context("build relay http client")?,
+        client: relay_client()?,
         from_roon: from_roon.clone(),
         from_api,
     };
@@ -123,12 +118,14 @@ async fn ws_handler(ws: WebSocketUpgrade, State(app_state): State<AppState>) -> 
 fn relay_routes() -> Router<AppState> {
     Router::new()
         .route("/cors-proxy", get(cors_proxy_handler))
-        // The same relay where the 17.x App also finds it through the Miniserver
-        // (`/proxy/{uuid}/imgcache/…` arrives here over TLS without its prefix).
+        // The same relay where the 17.x App also finds it: through the Miniserver
+        // (`/proxy/{uuid}/imgcache/…` arrives here over TLS without its prefix), and on the
+        // LAN, where the App's retry asks its own connection (this port) with the prefix.
         .route(
             crate::zone_enrich::IMGCACHE_RELAY_PATH,
             get(cors_proxy_handler),
         )
+        .route(IMGCACHE_PROXIED_PATH, get(cors_proxy_handler))
         .route(
             &format!("{STREAM_RELAY_PATH}/{{sig}}"),
             get(stream_relay_handler),
@@ -280,7 +277,42 @@ async fn cors_proxy_handler(
     State(app_state): State<AppState>,
 ) -> Response {
     let stream = (query.id == crate::upnp::stream::STREAM_RELAY_ID).then_some(RelayProfile::Plain);
-    relay(query.url, query.id, &query.sig, stream, app_state).await
+    relay(query.url, query.id, &query.sig, stream, &app_state.client).await
+}
+
+/// The `imgcache` path as the App's cover retry asks it with its `/proxy/{uuid}` prefix.
+const IMGCACHE_PROXIED_PATH: &str = "/proxy/{via}/imgcache/cors-proxy";
+
+/// The HTTP client the relay fetches with. No overall timeout: a relayed radio stream runs
+/// for hours.
+fn relay_client() -> anyhow::Result<Client> {
+    Client::builder()
+        .connect_timeout(RELAY_CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .build()
+        .context("build relay http client")
+}
+
+/// The cover relay on its own, for the admin page's port: the App loads a port-less cover URL
+/// there first. Covers only, never a speaker stream.
+pub(crate) fn cover_relay_routes() -> anyhow::Result<Router> {
+    Ok(Router::new()
+        .route(
+            crate::zone_enrich::IMGCACHE_RELAY_PATH,
+            get(cover_only_handler),
+        )
+        .route(IMGCACHE_PROXIED_PATH, get(cover_only_handler))
+        .with_state(relay_client()?))
+}
+
+async fn cover_only_handler(
+    Query(query): Query<CorsProxyQuery>,
+    State(client): State<Client>,
+) -> Response {
+    if query.id == crate::upnp::stream::STREAM_RELAY_ID {
+        return cors_error_response(StatusCode::NOT_FOUND);
+    }
+    relay(query.url, query.id, &query.sig, None, &client).await
 }
 
 /// An audio stream for a speaker: answered the Icecast way, Ogg FLAC repackaged as FLAC.
@@ -291,7 +323,14 @@ async fn stream_relay_handler(
     State(app_state): State<AppState>,
 ) -> Response {
     let id = crate::upnp::stream::STREAM_RELAY_ID.to_string();
-    relay(query.url, id, &sig, Some(RelayProfile::Plain), app_state).await
+    relay(
+        query.url,
+        id,
+        &sig,
+        Some(RelayProfile::Plain),
+        &app_state.client,
+    )
+    .await
 }
 
 /// An audio stream for a renderer that wants its own content types (`/cors-proxy/stream/beo`).
@@ -305,7 +344,7 @@ async fn stream_relay_profile_handler(
         return cors_error_response(StatusCode::NOT_FOUND);
     };
     let id = crate::upnp::stream::STREAM_RELAY_ID.to_string();
-    relay(query.url, id, &sig, Some(profile), app_state).await
+    relay(query.url, id, &sig, Some(profile), &app_state.client).await
 }
 
 /// Relay `url` when `sig` is its signature; `stream`: an audio stream for a speaker, answered
@@ -315,7 +354,7 @@ async fn relay(
     id: String,
     sig: &str,
     stream: Option<RelayProfile>,
-    app_state: AppState,
+    client: &Client,
 ) -> Response {
     if url.is_empty() || !is_allowed_proxy_url(&url) {
         return cors_error_response(StatusCode::BAD_REQUEST);
@@ -341,7 +380,7 @@ async fn relay(
     let fetch_url = proxy_fetch_url(&query.url, &cache_bust);
     let logged = loggable_url(&query.url);
     debug!(port = 7091, api = "remote", url = %logged, "cors-proxy fetch");
-    let mut reqwest_response = match app_state.client.get(&fetch_url).send().await {
+    let mut reqwest_response = match client.get(&fetch_url).send().await {
         Ok(response) => response,
         Err(error) => {
             warn!(port = 7091, api = "remote", url = %logged, error = %error.without_url(), "cors-proxy request failed");
@@ -961,12 +1000,76 @@ mod tests {
         // drops `viaproxy` there; a direct load keeps it).
         let relayed = crate::zone_enrich::proxied_cover_url(&base, &logo, "x")
             .replace("/cors-proxy?", "/imgcache/cors-proxy?");
-        for url in [relayed.clone(), format!("{relayed}&viaproxy=some-uuid")] {
+        // On the LAN the App's retry keeps the `/proxy/{uuid}` prefix.
+        let prefixed = relayed.replace("/imgcache/", "/proxy/some-uuid/imgcache/");
+        for url in [
+            relayed.clone(),
+            format!("{relayed}&viaproxy=some-uuid"),
+            prefixed,
+        ] {
             let cover = reqwest::get(url).await.unwrap();
             assert_eq!(cover.status(), StatusCode::OK);
             assert_eq!(cover.headers()["access-control-allow-origin"], "*");
             assert_eq!(cover.bytes().await.unwrap().as_ref(), PNG);
         }
+    }
+
+    /// The admin port relays covers on both `imgcache` paths, signed only, and no speaker
+    /// stream.
+    #[tokio::test]
+    async fn the_admin_port_relays_covers_only() {
+        use axum::{routing::get, Router};
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let route = Router::new().route(
+                "/art",
+                get(|| async { ([("content-type", "image/jpeg")], &b"\xff\xd8\xff"[..]) }),
+            );
+            axum::serve(upstream, route).await.unwrap()
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let app = super::cover_relay_routes().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let art = format!("{origin}/art");
+        let sig = crate::proxy_sign::sign(&art);
+        let query = format!("url={}&id=x&sig={sig}", urlencoding::encode(&art));
+        for path in [
+            "/imgcache/cors-proxy",
+            "/proxy/some-uuid/imgcache/cors-proxy",
+        ] {
+            let cover = reqwest::get(format!("{base}{path}?{query}&viaproxy=u"))
+                .await
+                .unwrap();
+            assert_eq!(cover.status(), StatusCode::OK, "{path}");
+            assert_eq!(cover.headers()["access-control-allow-origin"], "*");
+            assert_eq!(cover.bytes().await.unwrap().as_ref(), b"\xff\xd8\xff");
+        }
+        let unsigned = format!(
+            "{base}/imgcache/cors-proxy?url={}&id=x",
+            urlencoding::encode(&art)
+        );
+        assert_eq!(
+            reqwest::get(unsigned).await.unwrap().status(),
+            StatusCode::FORBIDDEN
+        );
+        let stream = format!(
+            "{base}/imgcache/cors-proxy?url={}&id={}&sig={sig}",
+            urlencoding::encode(&art),
+            crate::upnp::stream::STREAM_RELAY_ID
+        );
+        assert_eq!(
+            reqwest::get(stream).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        // The rest of 7091 is not here.
+        let other = format!("{base}/cors-proxy?{query}");
+        assert_eq!(
+            reqwest::get(other).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     /// The relay fetches only URLs the audioserver signed: not another host, not the bare

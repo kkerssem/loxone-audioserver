@@ -24,6 +24,7 @@ pub use ws::{
 
 pub use router::getqueue_router;
 use router::{remote_command_router, Command, GetQueueRoute};
+pub(crate) use ws::cover_relay_routes;
 
 pub(super) struct Api {
     pub(super) app_config: AppConfig,
