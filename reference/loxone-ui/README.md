@@ -13,3 +13,15 @@ The three JavaScript bundles are Loxone's own code and are **not in this reposit
 | `trace-7095.txt` | Captured 7095 session | Pairing / config reference |
 
 These files are large and minified; read the docs and code first.
+
+**App 17.3 (build 285493) renamed and split the bundles.** In the desktop app they sit inside `Loxone.app/Contents/Resources/app.asar` under `www/`; the Web UI serves the same paths. Copy them in under the names above:
+
+| Name here | App 17.3 file |
+|-----------|---------------|
+| `scripts6.js` | `www/scripts/scripts10.js` (same `MediaEnum`, same commands) |
+| `controls1.js` | `www/scripts/controls1.js` |
+| `comps.js` | `www/scripts/legacy/comps.js`: no longer holds the media schemas |
+| `shared-app.js` (new) | `www/shared-app.js`: typed media layer (Zod schemas, repositories, feature table) |
+| `AppHub.js` (new) | `www/scripts/AppHub.js`: audioserver connection targets |
+
+[`tools/extract_v2_schemas.py`](../../tools/extract_v2_schemas.py) still reads `comps.js` and finds nothing in the 17.3 file, and [`tools/extract_ui_wire_commands.py`](../../tools/extract_ui_wire_commands.py) looks for Rust routes in `src/remote/mod.rs` instead of [`router.rs`](../../src/remote/router.rs). Until both are updated, do not commit what they generate from 17.3 bundles.
