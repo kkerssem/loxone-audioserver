@@ -152,6 +152,21 @@ fn cors_error_response(status: StatusCode) -> Response {
         .into_response()
 }
 
+/// The image type a cover's first bytes show (PNG, JPEG, GIF, WebP).
+fn image_type_of(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if head.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some("image/jpeg")
+    } else if head.starts_with(b"GIF8") {
+        Some("image/gif")
+    } else if head.len() >= 12 && &head[..4] == b"RIFF" && &head[8..12] == b"WEBP" {
+        Some("image/webp")
+    } else {
+        None
+    }
+}
+
 fn guess_image_content_type(url: &str) -> Option<&'static str> {
     let lower = url.to_lowercase();
     if lower.ends_with(".png") {
@@ -330,8 +345,25 @@ async fn relay(
     // A relayed audio stream's first bytes say whether it is Ogg FLAC, which is repackaged as
     // plain FLAC (a KEF LSX plays only that).
     let mut head = Vec::new();
-    if stream.is_some() && status.is_success() {
-        while head.len() < STREAM_PROBE_BYTES {
+    // A cover the upstream does not label as an image (Focal-Naim's station logos come as
+    // `binary/octet-stream`) is labelled from its first bytes: under `nosniff` the App would
+    // not show it.
+    let unlabelled_cover = stream.is_none()
+        && status.is_success()
+        && !reqwest_response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.trim_start().to_ascii_lowercase().starts_with("image/"));
+    let probe = if stream.is_some() && status.is_success() {
+        STREAM_PROBE_BYTES
+    } else if unlabelled_cover {
+        IMAGE_PROBE_BYTES
+    } else {
+        0
+    };
+    if probe > 0 {
+        while head.len() < probe {
             match reqwest_response.chunk().await {
                 Ok(Some(chunk)) => head.extend_from_slice(&chunk),
                 Ok(None) => break,
@@ -342,7 +374,7 @@ async fn relay(
             }
         }
     }
-    let ogg_flac = crate::ogg_flac::is_ogg_flac(&head);
+    let ogg_flac = stream.is_some() && crate::ogg_flac::is_ogg_flac(&head);
     let mut response_builder = Response::builder().status(status);
     if let Some(headers) = response_builder.headers_mut() {
         *headers = reqwest_response.headers().clone();
@@ -352,8 +384,9 @@ async fn relay(
         headers.remove(header::SET_COOKIE);
         headers.insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
         headers.insert(header::CONTENT_SECURITY_POLICY, "sandbox".parse().unwrap());
-        if !headers.contains_key(header::CONTENT_TYPE) {
-            if let Some(ct) = guess_image_content_type(&query.url) {
+        if unlabelled_cover {
+            if let Some(ct) = image_type_of(&head).or_else(|| guess_image_content_type(&query.url))
+            {
                 headers.insert(header::CONTENT_TYPE, ct.parse().unwrap());
             }
         }
@@ -396,6 +429,8 @@ async fn relay(
 /// Bytes of a relayed stream read before answering, to recognise Ogg FLAC (its first page is
 /// under 100 bytes).
 const STREAM_PROBE_BYTES: usize = 512;
+/// Enough of a cover for [`image_type_of`].
+const IMAGE_PROBE_BYTES: usize = 12;
 
 /// Answer a relayed audio stream the way Icecast does: HTTP/1.0, no length, the body ends when
 /// the connection closes. hyper otherwise sends a body of unknown length chunked, and a KEF LSX
@@ -863,6 +898,54 @@ mod tests {
         assert_eq!(plain.headers()["x-content-type-options"], "nosniff");
         assert_eq!(plain.headers()["content-security-policy"], "sandbox");
         assert!(plain.bytes().await.unwrap().starts_with(b"OggS"));
+    }
+
+    /// A cover served as `binary/octet-stream` (Focal-Naim's station logos) is labelled as the
+    /// image it is, or the App does not show it under `nosniff`; a labelled one is kept.
+    #[tokio::test]
+    async fn the_relay_labels_a_cover_by_its_bytes() {
+        use axum::{routing::get, Router};
+        const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR-rest-of-image";
+        let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", upstream.local_addr().unwrap());
+        tokio::spawn(async move {
+            let route = Router::new()
+                .route(
+                    "/logo",
+                    get(|| async { ([("content-type", "binary/octet-stream")], PNG) }),
+                )
+                .route(
+                    "/art",
+                    get(|| async { ([("content-type", "image/jpeg")], &b"\xff\xd8\xff"[..]) }),
+                );
+            axum::serve(upstream, route).await.unwrap()
+        });
+        let (from_roon, _) = tokio::sync::broadcast::channel(4);
+        let (from_api, _rx) = tokio::sync::mpsc::channel(4);
+        let state = AppState {
+            app_config: AppConfig::new("504F94000002".into(), None, None, None).unwrap(),
+            client: Client::new(),
+            from_roon,
+            from_api,
+        };
+        let app = relay_routes().with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let logo = format!("{origin}/logo");
+        let cover = reqwest::get(crate::zone_enrich::proxied_cover_url(&base, &logo, "x"))
+            .await
+            .unwrap();
+        assert_eq!(cover.headers()["content-type"], "image/png");
+        assert_eq!(cover.headers()["x-content-type-options"], "nosniff");
+        assert_eq!(cover.bytes().await.unwrap().as_ref(), PNG);
+
+        let art = format!("{origin}/art");
+        let cover = reqwest::get(crate::zone_enrich::proxied_cover_url(&base, &art, "x"))
+            .await
+            .unwrap();
+        assert_eq!(cover.headers()["content-type"], "image/jpeg");
     }
 
     /// The relay fetches only URLs the audioserver signed: not another host, not the bare
