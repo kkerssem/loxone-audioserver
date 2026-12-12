@@ -232,14 +232,16 @@ pub async fn run(
                 max_items,
                 sender,
             } => {
+                let cover_proxy_base = cover_proxy_base.clone();
                 tokio::spawn(async move {
-                    let result = browse::handle_get_service_folder(
+                    let mut result = browse::handle_get_service_folder(
                         &service,
                         &folder_id,
                         start,
                         max_items,
                     )
                     .await;
+                    crate::zone_enrich::proxy_item_covers(&mut result.items, &cover_proxy_base);
                     let _ = sender.send(result);
                 });
             }
@@ -285,8 +287,10 @@ pub async fn run(
                 query,
                 sender,
             } => {
+                let cover_proxy_base = cover_proxy_base.clone();
                 tokio::spawn(async move {
-                    let result = browse::handle_global_search(&provider_spec, &query).await;
+                    let mut result = browse::handle_global_search(&provider_spec, &query).await;
+                    crate::zone_enrich::proxy_search_covers(&mut result, &cover_proxy_base);
                     let _ = sender.send(result);
                 });
             }
@@ -298,8 +302,9 @@ pub async fn run(
                 max_items,
                 sender,
             } => {
+                let cover_proxy_base = cover_proxy_base.clone();
                 tokio::spawn(async move {
-                    let result = browse::handle_search_category(
+                    let mut result = browse::handle_search_category(
                         &service,
                         &kind,
                         &query,
@@ -307,6 +312,7 @@ pub async fn run(
                         max_items,
                     )
                     .await;
+                    crate::zone_enrich::proxy_item_covers(&mut result.items, &cover_proxy_base);
                     let _ = sender.send(result);
                 });
             }

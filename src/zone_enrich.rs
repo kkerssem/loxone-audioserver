@@ -122,6 +122,56 @@ pub fn apply_cover_proxy(state: &mut PlayerState, base: Option<&str>) {
     }
 }
 
+/// The covers of browse or search items (station logos, custom stream covers) through the
+/// cors-proxy at `base`, as a playing zone's cover is ([`apply_cover_proxy`]): the Web UI over
+/// HTTPS blocks an `http:` logo, and the App's cover cache reads an image only where the
+/// relay or the Miniserver lets it.
+pub(crate) fn proxy_item_covers(items: &mut [crate::remote::BrowseResultItem], base: &str) {
+    for item in items {
+        for cover in [&mut item.coverurl, &mut item.thumbnail]
+            .into_iter()
+            .flatten()
+        {
+            let ours = matches!(proxied_cover_target(cover), Some((_, true)));
+            if !cover.is_empty() && !ours {
+                *cover = proxied_cover_url(base, cover, "x");
+            }
+        }
+    }
+}
+
+/// [`proxy_item_covers`] for every category of a global search answer.
+pub(crate) fn proxy_search_covers(body: &mut crate::remote::GlobalSearchResultBody, base: &str) {
+    let Some(result) = body.result.as_mut() else {
+        return;
+    };
+    for category in [
+        &mut result.tracks,
+        &mut result.albums,
+        &mut result.artists,
+        &mut result.playlists,
+        &mut result.shows,
+        &mut result.episodes,
+        &mut result.station,
+        &mut result.custom,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        proxy_item_covers(&mut category.items, base);
+    }
+    if let Some(top) = result.topresults.as_mut() {
+        for items in [
+            &mut top.tracks,
+            &mut top.albums,
+            &mut top.artists,
+            &mut top.playlists,
+        ] {
+            proxy_item_covers(items, base);
+        }
+    }
+}
+
 /// Loxone UI envelope + cover proxy; optional runtime EQ for status queries.
 pub fn enrich_zone_state(
     mut state: PlayerState,
@@ -217,6 +267,74 @@ mod tests {
         let url = cover_url_for("http://192.168.1.50:7091", "https://cdn/a.jpg", "x", None);
         assert!(url.starts_with("http://192.168.1.50:7091/cors-proxy?url="));
         assert!(!url.contains("viaproxy"));
+    }
+
+    fn item(cover: Option<&str>) -> crate::remote::BrowseResultItem {
+        crate::remote::BrowseResultItem {
+            coverurl: cover.map(str::to_string),
+            thumbnail: cover.map(str::to_string),
+            ..Default::default()
+        }
+    }
+
+    /// Station logos and custom stream covers in browse answers go through the relay; a cover
+    /// already ours is kept, and an item without one stays without.
+    #[test]
+    fn browse_item_covers_go_through_the_relay() {
+        let base = "http://192.168.1.50:7091";
+        let logo = "http://cdn-profiles.tunein.com/s6707/images/logoq.png";
+        let custom = "http://192.168.1.50:7091/audio/cfg/radios/coverurl/abc?v=1";
+        let signed = proxied_cover_url(base, "https://cdn/a.jpg", "x");
+        let mut items = vec![
+            item(Some(logo)),
+            item(Some(custom)),
+            item(Some(&signed)),
+            item(Some("")),
+            item(None),
+        ];
+        proxy_item_covers(&mut items, base);
+        assert_eq!(
+            items[0].coverurl.as_deref(),
+            Some(&*proxied_cover_url(base, logo, "x"))
+        );
+        assert_eq!(items[0].thumbnail, items[0].coverurl);
+        assert_eq!(
+            items[1].coverurl.as_deref(),
+            Some(&*proxied_cover_url(base, custom, "x"))
+        );
+        assert_eq!(items[2].coverurl.as_deref(), Some(&*signed));
+        assert_eq!(items[3].coverurl.as_deref(), Some(""));
+        assert_eq!(items[4].coverurl, None);
+        assert_eq!(
+            crate::qobuz::unproxied_cover(items[0].coverurl.as_ref().unwrap()),
+            logo
+        );
+    }
+
+    #[test]
+    fn search_covers_go_through_the_relay() {
+        use crate::remote::{GlobalSearchCategory, GlobalSearchResultBody};
+        let base = "http://192.168.1.50:7091";
+        let logo = "http://cdn-profiles.tunein.com/s6707/images/logoq.png";
+        let mut body = GlobalSearchResultBody::empty();
+        let category = || GlobalSearchCategory {
+            caption: String::new(),
+            count: 1,
+            items: vec![item(Some(logo))],
+            link: String::new(),
+            total_items: 1,
+        };
+        let inner = body.result.as_mut().unwrap();
+        inner.station = Some(category());
+        inner.custom = Some(category());
+        proxy_search_covers(&mut body, base);
+        let inner = body.result.unwrap();
+        for category in [inner.station.unwrap(), inner.custom.unwrap()] {
+            assert_eq!(
+                category.items[0].coverurl.as_deref(),
+                Some(&*proxied_cover_url(base, logo, "x"))
+            );
+        }
     }
 
     #[test]
