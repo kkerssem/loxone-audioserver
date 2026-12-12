@@ -174,15 +174,15 @@ fn spawn_cast_listener(
                     // receiver volume — do not mirror it to Loxone (causes pause → 100% bug).
                 }
                 CastEvent::MediaSessionEnded { .. } => {
-                    if send_session_ended(
+                    let ended = send_session_ended(
                         player_id,
                         session,
                         &update_tx,
                         "MediaSessionEnded",
                         false,
                     )
-                    .await
-                    {
+                    .await;
+                    if ended {
                         session_ended = true;
                         break;
                     }

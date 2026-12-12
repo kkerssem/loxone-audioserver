@@ -20,7 +20,10 @@ tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "sync", "
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
-rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
+# TLS on 7091 for the Miniserver's upstream hop (self-signed: the Miniserver does not pin it).
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 # SHA-256, HMAC and random bytes for the KEF authenticated API (already rustls's provider).
 aws-lc-rs = "1"
 

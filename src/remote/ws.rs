@@ -54,6 +54,7 @@ async fn serve(
         .allow_origin(Any);
 
     let admin = crate::admin::router(app_config.clone(), from_api.clone());
+    let tls_names = vec![app_config.hostname.clone(), app_config.public_host.clone()];
     let app_state = AppState {
         app_config,
         // No overall timeout: a relayed radio stream runs for hours.
@@ -92,9 +93,12 @@ async fn serve(
             get(|| async { axum::response::Redirect::permanent("/admin") }),
         );
 
-    let listener = TcpListener::bind("0.0.0.0:7091")
+    let tcp = TcpListener::bind("0.0.0.0:7091")
         .await
         .context("bind 0.0.0.0:7091")?;
+    // TLS for the Miniserver's relay of remote sessions, plain `ws://` for LAN clients.
+    let acceptor = crate::tls::self_signed_acceptor(tls_names)?;
+    let listener = crate::tls::DualListener::new(tcp, acceptor).context("7091 listener")?;
 
     axum::serve(listener, app)
         .await

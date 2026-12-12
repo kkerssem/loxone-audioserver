@@ -19,8 +19,8 @@ Read from Loxone App and Web UI **17.3.2** (build 285493; `AppHub.js`, and `_get
 |------------|---------|--------|-------------|
 | Local | Normal | `ws://{host}:7091`, subprotocol `remotecontrol` (P2P) | **Yes** |
 | Local, Miniserver reports a valid certificate and `host` is an IP | Even attempts | `wss://{ip with . and : as -}.{mac}.dyndns.loxonecloud.com:7091` | **No**: needs Loxone's cloud certificate; the App falls back on the next attempt |
-| Local | Every 3rd | Miniserver proxy (below) | **No** |
-| Remote (cloud DNS, Web UI over `https:`) | Every | `wss://{miniserver}/proxy/{audioserver uuidAction}/` | **No** |
+| Local | Every 3rd | Miniserver proxy (below) | **Yes** (TLS on 7091) |
+| Remote (cloud DNS, Web UI over `https:`) | Every | `wss://{miniserver}/proxy/{audioserver uuidAction}/` | **Yes** (TLS on 7091) |
 
 A compact audioserver or an invalid certificate always takes the plain `ws://` target when local.
 
@@ -34,7 +34,9 @@ A compact audioserver or an invalid certificate always takes the plain `ws://` t
 | `GET /proxy/{uuid}/` (the App's target) and `/proxy/{uuid}:443/` | the same Miniserver `500 Internal Error` |
 | WebSocket `wss://…/proxy/{uuid}/` and `…/proxy/{uuid}:7091/` | fails within ~200 ms |
 
-So the proxy's default target is not 7091 (most likely 443, or TLS), and our 7091 does not refuse the upgrade itself (no `Origin` check). **Result: remote App / Web UI sessions show every zone as "Retrieving data…".** Local sessions are unaffected.
+The bare `/proxy/{uuid}/` answered our plain-text `400` once and the Miniserver's `500` otherwise: the Miniserver relays to **7091 over TLS** (a Gen-2 Miniserver speaks TLS to its audioserver even on the LAN, as the reference emulator notes), and a plain-only 7091 refuses the ClientHello. With nothing to relay to, remote App / Web UI sessions showed every zone as "Retrieving data…".
+
+**Fix:** 7091 answers TLS and plain HTTP on the same port ([`src/tls.rs`](../src/tls.rs)). The first byte of each connection decides: `0x16` (TLS handshake) gets a TLS session, anything else is plain HTTP / `ws://` as before. The certificate is self-signed, made at each start for the configured host name and public host: the Miniserver does not check the issuer. TLS 1.2 and 1.3, HTTP/1.1 only (the WebSocket upgrade needs it). A client that sends nothing for 10 s, or fails the handshake within 10 s, is dropped (`warn` on a failed handshake). The wildcard `wss://…dyndns.loxonecloud.com:7091` target stays unserved: it needs Loxone's own certificate.
 
 ## Command routing matrix
 
