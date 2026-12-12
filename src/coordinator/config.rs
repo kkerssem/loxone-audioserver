@@ -54,6 +54,7 @@ pub(crate) async fn handle_loxone_set_config(
     if raw == b"[]" {
         *serial_with_config = None;
         *runtime = LoxoneRuntimeState::default();
+        crate::zone_enrich::set_cover_viaproxy(None);
         zones.clear();
         hw_channels.write().await.clear();
     } else {
@@ -61,6 +62,7 @@ pub(crate) async fn handle_loxone_set_config(
         if let Some(ref cfg) = serial_with_config {
             if let Some(ac) = audioserver_config(cfg, mac_id) {
                 runtime.config = Some(ac.clone());
+                crate::zone_enrich::set_cover_viaproxy(Some(&ac.uuid));
                 *zones = extract_zones(cfg, mac_id);
                 apply_player_names(zones, &runtime.player_names);
                 update_hw_channels(hw_channels, cfg).await;
@@ -112,6 +114,7 @@ pub(crate) async fn init_from_serial_config(
     if let Some(ref cfg) = serial_with_config {
         if let Some(ac) = audioserver_config(cfg, mac_id) {
             runtime.config = Some(ac.clone());
+            crate::zone_enrich::set_cover_viaproxy(Some(&ac.uuid));
             *zones = extract_zones(cfg, mac_id);
             apply_player_names(zones, &runtime.player_names);
             update_hw_channels(hw_channels, cfg).await;
