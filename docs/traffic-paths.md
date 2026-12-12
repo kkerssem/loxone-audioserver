@@ -11,6 +11,31 @@ Some Loxone clients use **both** WebSockets during a session; others may send me
 
 Historical captures: [`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt) (pairing-heavy), [`trace.txt`](../reference/loxone-ui/trace.txt) (7091 bootstrap). Re-capture after firmware upgrades.
 
+## How the App reaches 7091 (App / Web UI 17.x)
+
+Read from Loxone App and Web UI **17.3.2** (build 285493; `AppHub.js`, and `_getWebSocketHost` in the legacy media bundle). The App opens the audioserver socket only once the Miniserver reports the audioserver as connected and online (`connState` READY, `serverState` ONLINE). It then picks one target per attempt:
+
+| Reach mode | Attempt | Target | Served here |
+|------------|---------|--------|-------------|
+| Local | Normal | `ws://{host}:7091`, subprotocol `remotecontrol` (P2P) | **Yes** |
+| Local, Miniserver reports a valid certificate and `host` is an IP | Even attempts | `wss://{ip with . and : as -}.{mac}.dyndns.loxonecloud.com:7091` | **No**: needs Loxone's cloud certificate; the App falls back on the next attempt |
+| Local | Every 3rd | Miniserver proxy (below) | **No** |
+| Remote (cloud DNS, Web UI over `https:`) | Every | `wss://{miniserver}/proxy/{audioserver uuidAction}/` | **No** |
+
+A compact audioserver or an invalid certificate always takes the plain `ws://` target when local.
+
+**Miniserver proxy.** `https://{miniserver}/proxy/{uuid}{:port}/{path}` forwards to the audioserver at the address the Miniserver knows. The App's admin link uses it with `:80` when remote. Checked on 2026-12-12 against this daemon through the cloud DNS address:
+
+| Request | Result |
+|---------|--------|
+| `GET /proxy/{uuid}:80/` | `200`: the [admin page](admin.md) |
+| `GET /proxy/{uuid}:7091/` | `400` from our 7091 server (a plain GET where it expects a WebSocket upgrade): the proxy reaches 7091 |
+| `GET /proxy/{uuid}:7095/` | `403` |
+| `GET /proxy/{uuid}/` (the App's target) and `/proxy/{uuid}:443/` | the same Miniserver `500 Internal Error` |
+| WebSocket `wss://…/proxy/{uuid}/` and `…/proxy/{uuid}:7091/` | fails within ~200 ms |
+
+So the proxy's default target is not 7091 (most likely 443, or TLS), and our 7091 does not refuse the upgrade itself (no `Origin` check). **Result: remote App / Web UI sessions show every zone as "Retrieving data…".** Local sessions are unaffected.
+
 ## Command routing matrix
 
 **Source:** local `command-audit.log` (119 commands in one capture, `LOXONE_AUDIT=1`) — Loxone **mobile + desktop** UI, same LAN session. The file is **ephemeral** (gitignored, written to the serve working directory); re-capture after firmware upgrades.

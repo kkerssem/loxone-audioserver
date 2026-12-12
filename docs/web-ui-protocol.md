@@ -1,6 +1,6 @@
 # Loxone Web UI ↔ Audioserver protocol (port 7091)
 
-Reference for WebSocket traffic between the **Loxone app / Web UI** (remote control) and this Audioserver. Ground truth: [`trace.txt`](../reference/loxone-ui/trace.txt) and [`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt) (captures of **native Loxone UI clients against this backend**, not official Loxone hardware), [`src/remote/mod.rs`](../src/remote/mod.rs), [`src/wire_response.rs`](../src/wire_response.rs), community reference [lox-audioserver `dev`](https://github.com/lox-audioserver/lox-audioserver/tree/dev), minified UI bundles `scripts6.js` / `controls1.js` / `comps.js` (newer media schemas), and the searchable appendix [`ui-wire-commands.md`](ui-wire-commands.md) / [`ui-wire-commands.json`](ui-wire-commands.json).
+Reference for WebSocket traffic between the **Loxone app / Web UI** (remote control) and this Audioserver. Ground truth: [`trace.txt`](../reference/loxone-ui/trace.txt) and [`trace-7095.txt`](../reference/loxone-ui/trace-7095.txt) (captures of **native Loxone UI clients against this backend**, not official Loxone hardware), [`src/remote/mod.rs`](../src/remote/mod.rs), [`src/wire_response.rs`](../src/wire_response.rs), community reference [lox-audioserver `dev`](https://github.com/lox-audioserver/lox-audioserver/tree/dev), minified UI bundles `scripts6.js` / `controls1.js` / `comps.js` / `shared-app.js` (newer media schemas; see [UI script reference](#ui-script-reference-confidence-legend)), and the searchable appendix [`ui-wire-commands.md`](ui-wire-commands.md) / [`ui-wire-commands.json`](ui-wire-commands.json).
 
 **Wire key order:** Command replies use `{name}_result` before `command` (see `build_wire_result_response`). Native clients often tolerate both orderings; web `MediaMessageParser` in `scripts6.js` may require result-first for some flows.
 
@@ -222,6 +222,8 @@ Variant: `secure/authenticate/{user}/false/{signature}` → `authenticate_result
 | **Current** | Loaded from `players[].room_favorites` in `audioserver-config.json` ([`config/zone.rs`](../src/config/zone.rs)); paged by `start` / `max_items` |
 | **Reference** | `zoneHandlers.audioCfgGetRoomFavs` |
 | **UI scripts** | **Confirmed** — `ZONE_FAV.*` in `MediaEnum.AudioCommands` (`roomfav/play/`, etc.) |
+
+Since App 17.3 the typed parser checks each row on its own: a row that matches no known favourite type is dropped (console warning `Audio.getroomfavs` … `unsupported type`), and the rest of the page still shows. Before, one bad row failed the whole list. Row `itemType` `unknown` (`UnknownFavScheme`) is accepted, without `coverurl` or `audiopath`.
 
 ---
 
@@ -615,6 +617,20 @@ The UI listens for these and refetches `getservices`. Implementation: `IoEvent::
 
 ---
 
+### Loxone Radio (`loxoneradio`)
+
+App 17.3 adds a **Loxone Radio** section to the music home screen (`audio-server.loxoneRadio.title`, `LoxoneRadioRepository`). It shows when the audioserver has feature `LoxoneRadio` (API **1.6**, firmware **17.0.0.0+**) and the user has not hidden it in the menu sorting. We report firmware `17.1.05.05` ([`app_config.rs`](../src/app_config.rs)), so the App shows it for us.
+
+| | |
+|--|--|
+| **Request** | `audio/cfg/getservicefolder/loxoneradio/noUser/{folder}/{start}/{count}` (service `{cmd:"loxoneradio", id:"noUser", user:"nouser"}`), paged until `totalitems` |
+| **Items** | Radio stations whose `audiopath` starts with `loxoneradio` (Loxone Radio icon; counted as radio playing, like `tunein`) |
+| **Current** | `loxoneradio` is not one of our radio services, so [`handle_get_service_folder`](../src/coordinator/browse.rs) answers an empty folder: the section stays empty, nothing errors |
+
+Favourites and recents accept `type: "loxoneradio"` next to `tunein` and `custom_stream`.
+
+---
+
 ### `audio/cfg/tunein/enable`, `audio/cfg/tunein/disable`
 
 | | |
@@ -656,7 +672,7 @@ State changes are also pushed as `audio_event` after transport (empty `*_result`
 
 ### Loudness (LoudnessSwitch)
 
-Feature gate in `comps.js`: `LoudnessSwitch` requires API **1.6** and firmware **17.1.05.31+**. The zone **preferences** screen calls `getLoudness(playerid)` on mount and `setLoudness(playerid, enabled)` when the user toggles the switch (i18n `audio-server.settings.loudness.title` / `.desc`).
+Feature gate: `LoudnessSwitch` requires API **1.6** and firmware **18.1.0.0+** in App 17.3 (`shared-app.js`; was **17.1.05.31+** in the earlier `comps.js`). We report `17.1.05.05`, so App 17.3 likely hides the switch; the handlers stay for older Apps. The zone **preferences** screen calls `getLoudness(playerid)` on mount and `setLoudness(playerid, enabled)` when the user toggles the switch (i18n `audio-server.settings.loudness.title` / `.desc`).
 
 | Path | Direction | Response |
 |------|-----------|----------|
@@ -667,6 +683,19 @@ Feature gate in `comps.js`: `LoudnessSwitch` requires API **1.6** and firmware *
 `loudness_result` is a **top-level JSON boolean** (not an array, not `{ playerid, … }`). Wrong shape (e.g. `loudness_result: []` from the unknown-command stub) fails client validation (`command.failed.invalid-response`).
 
 **This audioserver:** the preference is stored in memory per zone (default off) so the switch keeps its position; it is **not** applied to the speakers (loudness is a hardware Audioserver DSP feature). See [`command-audit.log`](../command-audit.log) for repeated `audio/1/loudness` during music-app bootstrap.
+
+### Center gain (not implemented)
+
+New in App 17.3 (`GetCenterGainSchema`, `SetCenterGainSchema`), on the zone settings screen. Shown only when the zone's structure `details.speakerConfig` has bit **8192** (`SpeakerConfig.CENTER_GAIN`; bit 4096 is `BLUETOOTH_SUPPORTED`). That bit comes from Loxone Config, so we do not expect it.
+
+| Path | Response |
+|------|----------|
+| `audio/{playerid}/centergain` | `{ "centergain_result": <boolean> }` |
+| `audio/{playerid}/centergain/{0\|1}` | `{ "centergain_result": <boolean> }` |
+
+Not routed: it would get the empty stub, which fails the boolean check like `loudness` does ([above](#loudness-loudnessswitch)).
+
+---
 
 ### Equalizer (geteq / seteq)
 
@@ -1114,8 +1143,10 @@ No `type`, `service`, `serviceType` or `slot`.
 
 | Source | Role |
 |--------|------|
-| `scripts6.js` | `MediaEnum.AudioCommands`, `MediaEnum.Commands`, `MediaEnum.Features` — **confirmed** string literals for wire paths |
-| `comps.js` | Zod command schemas (`GetLoudnessSchema`, `SetLoudnessSchema`, feature flags) — **confirmed** for newer firmware (e.g. LoudnessSwitch **17.1.05.31**) |
+| `scripts6.js` | `MediaEnum.AudioCommands`, `MediaEnum.Commands`, `MediaEnum.Features` — **confirmed** string literals for wire paths. In App 17.3 this bundle is `scripts/scripts10.js`, with the same commands |
+| `comps.js` | Zod command schemas (`GetLoudnessSchema`, `SetLoudnessSchema`, feature flags) — up to App 17.1 (LoudnessSwitch **17.1.05.31**). In App 17.3 `scripts/legacy/comps.js` no longer holds them |
+| `shared-app.js` | App 17.3: the typed media layer (Zod schemas, `AudioServerRepository`, feature table `RecentlyPlayed` … `LoxoneRadio` 17.0.0.0, `LoudnessSwitch` 18.1.0.0) |
+| `AppHub.js` | App 17.3: which address the App connects to ([traffic-paths.md § How the App reaches 7091](traffic-paths.md#how-the-app-reaches-7091-app--web-ui-17x)) |
 | `controls1.js` | Zone control widgets → `sendAudioZoneCommand` — **confirmed** API; paths built in media layer |
 
 **Example confirmed mappings** (`MediaEnum.AudioCommands`):
