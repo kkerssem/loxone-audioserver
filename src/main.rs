@@ -23,6 +23,7 @@ mod recents;
 mod remote;
 mod room_favs;
 mod speaker;
+mod tls;
 mod upnp;
 mod voice_upload;
 mod wire_response;
