@@ -17,7 +17,16 @@ pub struct FavoriteMetadata {
 }
 
 impl FavoriteMetadata {
+    /// What a favourite of the zone's playing item shows. Live radio is the station: its
+    /// title and artist are the song playing now, not what the favourite plays.
     pub fn from_player_state(state: &PlayerState) -> Self {
+        if plays_live_station(state) {
+            return Self {
+                title: state.station.clone(),
+                coverurl: state.cover_url.clone(),
+                ..Default::default()
+            };
+        }
         Self {
             title: state.title.clone(),
             artist: state.artist.clone(),
@@ -25,6 +34,15 @@ impl FavoriteMetadata {
             coverurl: state.cover_url.clone(),
         }
     }
+}
+
+/// The zone plays a radio station whose name it knows (`station`, the App's top line).
+fn plays_live_station(state: &PlayerState) -> bool {
+    !state.station.is_empty()
+        && matches!(
+            detect_type_from_audiopath(&state.audiopath),
+            "tunein" | "custom_stream"
+        )
 }
 
 /// A station the zone's speaker played from its own app, kept with the favorite so the
@@ -380,17 +398,18 @@ pub fn add_from_player_state(
     if !matches!(state.mode, Mode::Play | Mode::Pause) {
         anyhow::bail!("player not playing");
     }
-    let name = if state.title.is_empty() {
+    let item_type = detect_type_from_audiopath(&state.audiopath);
+    let meta = FavoriteMetadata::from_player_state(state);
+    let name = if meta.title.is_empty() {
         state.audiopath.clone()
     } else {
-        state.title.clone()
+        meta.title
     };
     ZoneConfig::update(|config| {
         let items = player_favorites_mut(config, player_id);
         let id = next_fav_id(items);
         let slot = items.len() + 1;
         let service = detect_service(&state.audiopath);
-        let item_type = detect_type_from_audiopath(&state.audiopath);
         let mut item = RoomFavItem {
             id,
             slot,
@@ -400,8 +419,8 @@ pub fn add_from_player_state(
             audiopath: normalize_favorite_audiopath(&state.audiopath),
             item_type: item_type.to_string(),
             coverurl: state.cover_url.clone(),
-            artist: state.artist.clone(),
-            album: state.album.clone(),
+            artist: meta.artist,
+            album: meta.album,
             service: service.name.to_string(),
             service_type: service.service_type,
             owner: if state.audiopath.starts_with("qobuz:") {
@@ -530,6 +549,79 @@ mod tests {
             },
             f,
         );
+    }
+
+    fn playing(audiopath: &str, station: &str, title: &str) -> PlayerState {
+        let mut state = PlayerState::idle(crate::player_state::Playerid(3));
+        state.mode = Mode::Play;
+        state.audiopath = audiopath.into();
+        state.station = station.into();
+        state.title = title.into();
+        state.artist = "Led Zeppelin".into();
+        state.album = "Led Zeppelin".into();
+        state
+    }
+
+    /// A favourite saved while radio plays is named after the station, not the song playing
+    /// at that moment (a KEF LS60 playing Radio Paradise from its own app).
+    #[test]
+    fn a_radio_favourite_takes_the_station_name() {
+        with_test_config(ZoneConfig::default(), || {
+            for audiopath in [
+                "speaker:radio:0a1b2c3d",
+                "tunein:station:s2611",
+                "custom:station:abc",
+            ] {
+                let state = playing(
+                    audiopath,
+                    "Radio Paradise Main Mix",
+                    "Babe I'm Gonna Leave You",
+                );
+                let item = add_from_player_state(3, &state, None).unwrap();
+                assert_eq!(item.name, "Radio Paradise Main Mix", "{audiopath}");
+                assert_eq!(item.title, "Radio Paradise Main Mix");
+                assert!(item.artist.is_empty() && item.album.is_empty());
+            }
+        });
+    }
+
+    /// The 17.x App sends the playing item's title as the name (`roomfavs/{zone}/add/{name}/…`):
+    /// for radio that is the song, and the station from the zone's state replaces it.
+    #[test]
+    fn an_app_added_radio_favourite_takes_the_station_name() {
+        with_test_config(ZoneConfig::default(), || {
+            let state = playing(
+                "speaker:radio:0a1b2c3d",
+                "Radio Paradise Main Mix",
+                "Babe I'm Gonna Leave You",
+            );
+            let meta = FavoriteMetadata::from_player_state(&state);
+            let item = add(
+                3,
+                "Babe I'm Gonna Leave You",
+                "speaker:radio:0a1b2c3d",
+                meta,
+                None,
+            )
+            .unwrap();
+            assert_eq!(item.name, "Radio Paradise Main Mix");
+            assert_eq!(item.title, "Radio Paradise Main Mix");
+            assert!(item.artist.is_empty() && item.album.is_empty());
+        });
+    }
+
+    /// A track keeps its title, and radio without a station name falls back to it.
+    #[test]
+    fn a_track_favourite_keeps_its_title() {
+        with_test_config(ZoneConfig::default(), || {
+            let track = playing("qobuz:track:123", "", "Babe I'm Gonna Leave You");
+            let item = add_from_player_state(3, &track, None).unwrap();
+            assert_eq!(item.name, "Babe I'm Gonna Leave You");
+            assert_eq!(item.artist, "Led Zeppelin");
+            let nameless = playing("tunein:station:s2611", "", "Some Station");
+            let item = add_from_player_state(3, &nameless, None).unwrap();
+            assert_eq!(item.name, "Some Station");
+        });
     }
 
     #[test]
