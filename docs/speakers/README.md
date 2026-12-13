@@ -18,7 +18,8 @@ The local network APIs the audioserver uses to control speakers. They are all un
 | State | Poll `player:player/data` | Poll `player:player/data`, `/power` | Push: `/BeoNotify/Notifications` feed | Poll registers `30`/`25` on TCP 50001, plus UPnP `GetTransportInfo`/`GetPositionInfo` on Wi-Fi |
 | Power | Input `standby` / select an input | `/power?system=lona\|on` | `powerManagement/standby` | Source register `30`: `+128` off; writing an input wakes it (about 10 s) |
 | Pause | `pause` control (a toggle) | `pause` control (a toggle) | `Stream/Pause` press + release | UPnP `Pause` |
-| Live radio pause | None: stop, then replay `mediaRoles` | None: stop, then `/nowplaying?cmd=play` | Real pause (`beoradio`) | None (HTTP 500): UPnP `Stop`, then `Play` (or the stream again after standby) |
+| Live radio pause (the speaker's own radio) | None: stop, then replay `mediaRoles` | None: stop, then `/nowplaying?cmd=play` | Real pause (`beoradio`) | — (no radio of its own) |
+| Radio from the Loxone App (UPnP renderer) | UPnP `Stop`, then the stream again | UPnP `Stop`, then the stream again | UPnP `Stop`, then the stream again | None (HTTP 500): UPnP `Stop`, then `Play` (or the stream again after standby) |
 | Next / previous | `player:player/control` `next` / `previous` (not `next_`) | `/nowplaying?cmd=next\|prev` | Not used | Register `31` (`130`/`131`); not used |
 | Seek | `seekTime` control (checked on Naim only) | `seekTime` control | Not used | Not used (live radio only) |
 | Volume | `player:volume` 0–100 | `player:volume` 0–100 | `Level` 0–90, ignored while paused | Register `25` 0–100, `+128` muted |
@@ -28,7 +29,7 @@ The local network APIs the audioserver uses to control speakers. They are all un
 ## Shared lessons
 
 - **Pause is often a toggle.** Read the state first and only send it when it moves the player the right way; a second pause shortly after the first must not undo it.
-- **Live radio has no pause on StreamUnlimited or the KEF LSX.** The audioserver stops it and replays it on play.
+- **Live radio has no pause on StreamUnlimited or the KEF LSX.** The audioserver stops it and replays it on play. Radio started from the Loxone App plays on the UPnP renderer of every speaker, and is stopped and replayed the same way on all four.
 - **A Cast stream can't be restarted by anyone but its Cast sender**, on any of these platforms.
 - **A sleeping speaker forgets what it played.** In standby it reports an empty player, and after waking `play` has nothing to start. The audioserver keeps the zone's last station or Qobuz item in `audioserver-config.json` (`players[].last_played`, with the speaker's `mediaRoles`). While the speaker sleeps, the zone shows that item instead of "No Music Selected", and Play wakes the speaker and plays it again (KEF and Naim).
 - **Speakers report changes late.** After a volume step or a toggle, take the commanded value as current for a few seconds.
