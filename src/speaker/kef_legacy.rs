@@ -336,9 +336,26 @@ impl KefLegacy {
                 status.position_s = 0;
                 status.station = Some(std::sync::Arc::new(played.station()));
             }
-            None => status.title = title,
+            None => foreign_track(&position, status),
         }
     }
+}
+
+/// What another app plays on the Wi-Fi input over UPnP (e.g. a Qobuz Connect bridge such as
+/// qobuz-proxy): the LSX echoes the DIDL sent with the stream in `GetPositionInfo`.
+fn foreign_track(position: &str, status: &mut SpeakerStatus) {
+    let meta = xml_field(position, "TrackMetaData").unwrap_or_default();
+    let field = |tag: &str| xml_field(&meta, tag).unwrap_or_default();
+    status.title = field("dc:title");
+    status.artist = xml_field(&meta, "upnp:artist")
+        .or_else(|| xml_field(&meta, "dc:creator"))
+        .unwrap_or_default();
+    status.album = field("upnp:album");
+    status.cover_url = field("upnp:albumArtURI");
+    status.duration_s = xml_field(position, "TrackDuration")
+        .and_then(|t| hms_seconds(&t))
+        .and_then(|s| u32::try_from(s).ok())
+        .unwrap_or(0);
 }
 
 #[async_trait]
@@ -759,6 +776,31 @@ mod tests {
         assert_eq!(status.title, "Album track");
         assert!(!status.live && status.station.is_none());
         assert_eq!(status.position_s, 7);
+    }
+
+    #[test]
+    fn a_track_another_app_plays_shows_its_metadata() {
+        // A Qobuz track sent by qobuz-proxy (KEF LSX, 2026-12-13).
+        let body = include_str!("../../tests/fixtures/speakers/lsx_upnp_position_qobuz_proxy.xml");
+        let mut status = SpeakerStatus::default();
+        foreign_track(body, &mut status);
+        assert_eq!(status.title, "La Loquilla");
+        assert_eq!(status.artist, "Natalia Auli");
+        assert_eq!(status.album, "Sincretismo");
+        assert_eq!(
+            status.cover_url,
+            "https://static.qobuz.com/images/covers/ix/xf/l600v9d6axfix_600.jpg"
+        );
+        assert_eq!(status.duration_s, 433);
+
+        // Only a title (the fake below, or a bare DIDL): the rest stays empty.
+        let mut status = SpeakerStatus::default();
+        foreign_track(
+            "<TrackMetaData>&lt;dc:creator&gt;Someone&lt;/dc:creator&gt;</TrackMetaData>",
+            &mut status,
+        );
+        assert_eq!(status.artist, "Someone");
+        assert_eq!((status.duration_s, status.cover_url.as_str()), (0, ""));
     }
 
     #[tokio::test]
