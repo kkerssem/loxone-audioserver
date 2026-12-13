@@ -42,7 +42,7 @@ Description: `GET :8080/description.xml`. Control URLs: `/AVTransport/ctrl`, `/R
 | **Ogg FLAC** (`application/ogg`, e.g. Radio Paradise's `/flac` stream) | Never starts: `ERROR_OCCURRED` or stays `STOPPED`, whatever MIME type the DIDL gives (`audio/mpeg`, `application/ogg`, `audio/flac`). The same audio repackaged as plain FLAC plays | Verified (2026-12-05) |
 | URL with a `&` | The speaker drops what follows the first `&`: `cors-proxy?url=…&id=stream` arrived without `id`. Relay URLs carry a single parameter | Verified (2026-12-05) |
 | `GetTransportInfo` | `PLAYING`, `STOPPED`, `NO_MEDIA_PRESENT`; `ERROR_OCCURRED` when the stream refused it (HTTP 403 from the radio server). Briefly `TRANSITIONING` for a stream it then cannot play | Verified |
-| `GetPositionInfo` | Running `RelTime`, no duration for live radio; `TrackMetaData` echoes the DIDL-Lite sent with the URL (title only; the stream's own song titles do not show) | Verified |
+| `GetPositionInfo` | Running `RelTime`; `TrackDuration` (none for live radio); `TrackMetaData` echoes the DIDL-Lite sent with the URL as it was sent: our radio sends a title only (the stream's own song titles do not show), another app its title, artist, album and `upnp:albumArtURI` ([`lsx_upnp_position_qobuz_proxy.xml`](../../tests/fixtures/speakers/lsx_upnp_position_qobuz_proxy.xml): a Qobuz track from [qobuz-proxy](https://github.com/leolobato/qobuz-proxy)) | Verified |
 | `Pause` on live radio | HTTP 500 "Action Failed"; keeps playing | Verified |
 | `Play` after a refused `Pause` | Restarts the stream | Verified |
 | `Stop` | `STOPPED`; the URI stays set | Verified |
@@ -52,7 +52,7 @@ Other apps use the renderer too: Roon had left its own `NextURI` (a FLAC URL) on
 
 ## What the audioserver does
 
-- **Status:** registers `30` and `25` in one burst give power, input, volume and mute. On Wi-Fi, `GetTransportInfo` and `GetPositionInfo` give the transport state and title.
+- **Status:** registers `30` and `25` in one burst give power, input, volume and mute. On Wi-Fi, `GetTransportInfo` and `GetPositionInfo` give the transport state and title; for a stream another app started, also artist, album, cover and duration from its DIDL-Lite.
 - **Radio:** a TuneIn or custom station, or a URL, plays on the speaker itself, as on the other speakers ([radio-cast.md](../radio-cast.md#where-a-station-plays)):
   1. The station is resolved to a fresh stream URL. It goes through our own relay, `http://<audioserver>:7091/cors-proxy/stream/<signature>?url=<encoded>`, when it is HTTPS (most TuneIn streams; the LSX cannot fetch HTTPS) or Ogg FLAC (read from the stream's first bytes). The relay:
      - answers the Icecast way (HTTP/1.0, no chunking, the body ends when the connection closes), because the LSX refuses a chunked FLAC stream;

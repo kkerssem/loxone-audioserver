@@ -97,7 +97,7 @@ When a Naim Mu-so (2nd gen) or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II)
 - **Queue panel:** shows the album or playlist the speaker plays from (also one started in the KEF or Naim app), with the playing track marked; tapping a track plays the list from there. With shuffle on, the speaker plays the tracks in an order it does not report, so the panel keeps the list order. Tracks cannot be removed or moved. Qobuz Connect and single tracks show an empty queue.
 - **Search:** the App's search finds Qobuz tracks, albums, artists and playlists ("show more" lists all of a category).
 - **Room favorites and recents:** Qobuz albums, playlists and tracks can be saved as a room favorite and replayed; tracks played through the speaker appear under recently played.
-- Zones with a Naim or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) play Qobuz. The KEF uses its own Qobuz login (set up in the KEF Connect app). A KEF LSX (first generation) and B&O speakers cannot.
+- Zones with a Naim or a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) play Qobuz. The KEF uses its own Qobuz login (set up in the KEF Connect app). A KEF LSX (first generation) and B&O speakers cannot. A Qobuz Connect bridge such as [qobuz-proxy](https://github.com/leolobato/qobuz-proxy) can play Qobuz on an LSX from the Qobuz app (tested at 24-bit/96 kHz); the Loxone App then shows the track, artist and cover, but cannot start Qobuz on it.
 - Skip next / previous works on a Naim only.
 
 The Loxone App only knows Spotify-type music services, so Qobuz is presented as a Spotify account named Qobuz (as the earlier Qobuz Connect build did).

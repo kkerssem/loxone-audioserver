@@ -1,0 +1,28 @@
+<s:Envelope
+		xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+		s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+	<s:Body>
+		<u:GetPositionInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">
+			<Track>1</Track>
+			<TrackDuration>0:07:13</TrackDuration>
+			<TrackMetaData>&lt;DIDL-Lite xmlns=&quot;urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/&quot;
+                   xmlns:dc=&quot;http://purl.org/dc/elements/1.1/&quot;
+                   xmlns:upnp=&quot;urn:schemas-upnp-org:metadata-1-0/upnp/&quot;&gt;
+    &lt;item id=&quot;1&quot; parentID=&quot;0&quot; restricted=&quot;1&quot;&gt;
+        &lt;dc:title&gt;La Loquilla&lt;/dc:title&gt;
+        &lt;dc:creator&gt;Natalia Auli&lt;/dc:creator&gt;
+        &lt;upnp:artist&gt;Natalia Auli&lt;/upnp:artist&gt;
+        &lt;upnp:album&gt;Sincretismo&lt;/upnp:album&gt;
+        &lt;upnp:class&gt;object.item.audioItem.musicTrack&lt;/upnp:class&gt;
+        &lt;upnp:albumArtURI&gt;https://static.qobuz.com/images/covers/ix/xf/l600v9d6axfix_600.jpg&lt;/upnp:albumArtURI&gt;
+        &lt;res protocolInfo=&quot;http-get:*:audio/flac:DLNA.ORG_OP=01&quot; duration=&quot;0:07:13&quot; sampleFrequency=&quot;96000&quot; bitsPerSample=&quot;24&quot;&gt;http://192.168.1.50:7120/audio/383552200.flac&lt;/res&gt;
+    &lt;/item&gt;
+&lt;/DIDL-Lite&gt;</TrackMetaData>
+			<TrackURI>http://192.168.1.50:7120/audio/383552200.flac</TrackURI>
+			<RelTime>0:02:27</RelTime>
+			<AbsTime>0:19:58</AbsTime>
+			<RelCount>147000</RelCount>
+			<AbsCount>1198118</AbsCount>
+		</u:GetPositionInfoResponse>
+	</s:Body>
+</s:Envelope>
