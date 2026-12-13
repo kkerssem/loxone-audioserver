@@ -4,7 +4,7 @@ Software-only [Loxone Audioserver](https://www.loxone.com/) for LAN speakers. Lo
 
 Runs as a single daemon: Miniserver pairing on port **7095**, Web UI on port **7091**, UDP discovery on **7070**.
 
-> **Status:** the Qobuz Connect controller was removed in November 2026 after its upstream crates (`vicrodh/qbz`) were taken offline. KEF W2-platform speakers (LS60, LSX II, LS50 Wireless II) and Naim Mu-so 2nd gen are controlled through their local API: now-playing, play/pause, volume and wake-on-play. First-generation KEF (LSX, LS50 Wireless) is not supported yet.
+> **Status:** the Qobuz Connect controller was removed in November 2026 after its upstream crates (`vicrodh/qbz`) were taken offline. KEF W2-platform speakers (LS60, LSX II, LS50 Wireless II) and Naim Mu-so 2nd gen are controlled through their local API: now-playing, play/pause, volume and wake-on-play. First-generation KEF (LSX, LS50 Wireless) is controlled over its TCP 50001 protocol and UPnP renderer: radio, now-playing, play/pause, volume and power (verified on an LSX).
 
 ## Prerequisites
 
@@ -220,7 +220,7 @@ CI (`.github/workflows/ci.yml`): Rust format, instrumented tests/coverage/audit 
 | Room favorites, recents, EQ / loudness preferences | Done |
 | Speaker discovery, zone binding, polling and transport routing | Done |
 | KEF W2 platform (LS60) and Naim Mu-so 2nd gen backends | Done (verified on LS60 and Mu-so Qb 2) |
-| First-generation KEF (LSX, LS50 Wireless) backend | **Not yet** |
+| First-generation KEF (LSX, LS50 Wireless) backend | Done (verified on LSX; no voice messages, no Qobuz from the Loxone App) |
 | Power on/off from Loxone | Wake-on-play only. Loxone sends no power command: the Audio Player **Off** input arrives as a plain `pause`, so speakers go to standby on their own auto-standby timer (set it in the KEF Connect / Naim app) |
 | Qobuz Connect controller | Removed (upstream gone) |
 | Local file library / SD / NAS, LMS playlists | **Not implemented** |
