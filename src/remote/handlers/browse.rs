@@ -357,6 +357,12 @@ impl Api {
         rest: &str,
         result_name: &str,
     ) -> anyhow::Result<String> {
+        if let Some(station) = crate::radio::airable::station_in_play_path(rest) {
+            self.sender
+                .send(crate::radio::airable::play_command(playerid, &station))
+                .await?;
+            return build_wire_result_response(result_name, json!([]), Some(command), &[]);
+        }
         let Some(id) = crate::radio::parse_serviceplay_item_id(rest) else {
             if let Some(target) = crate::qobuz::play_target(rest) {
                 self.sender

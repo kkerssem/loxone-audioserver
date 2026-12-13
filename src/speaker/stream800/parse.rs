@@ -367,6 +367,34 @@ pub(super) fn airable_radio_path(base: &str, id: &str) -> String {
     format!("{base}/id/airable/radio/{id}")
 }
 
+/// The KEF's airable radio search for `query`: `?` and `=` escaped and the query quoted, as
+/// its search form submits it (the Qobuz search has the same shape).
+pub(super) fn airable_radio_search_path(base: &str, query: &str) -> String {
+    format!(
+        r"{base}/airable/radios/search\?q\=%22{}%22",
+        urlencoding::encode(query)
+    )
+}
+
+/// The stations among airable radio search rows (not its filter folders), at most `count`.
+pub(super) fn radio_hits(rows: &[Value], count: usize) -> Vec<crate::speaker::RadioHit> {
+    rows.iter()
+        .filter_map(|row| {
+            let id = crate::speaker::airable_radio_id(row)?;
+            Some(crate::speaker::RadioHit {
+                id: id.to_string(),
+                name: json_str(row, "/title").to_string(),
+                icon: row
+                    .get("icon")
+                    .and_then(Value::as_str)
+                    .filter(|icon| !icon.is_empty())
+                    .map(String::from),
+            })
+        })
+        .take(count)
+        .collect()
+}
+
 /// Name of the live station that plays (`mediaRoles.title`); the track title of a radio stream
 /// is often the song (`"The The - Cognitive Dissident"`, airable on an LS60, 2026-11-19).
 pub(super) fn station_name(player_data: &Value) -> String {

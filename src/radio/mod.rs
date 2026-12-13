@@ -1,5 +1,6 @@
 //! TuneIn browse/search, custom streams, and radio audiopath helpers.
 
+pub mod airable;
 mod audiopath;
 mod custom_streams;
 mod search_cache;

@@ -288,8 +288,10 @@ pub async fn run(
                 sender,
             } => {
                 let cover_proxy_base = cover_proxy_base.clone();
+                let radio_search = browse::radio_search_backend(&speaker_manager);
                 tokio::spawn(async move {
-                    let mut result = browse::handle_global_search(&provider_spec, &query).await;
+                    let mut result =
+                        browse::handle_global_search(&provider_spec, &query, radio_search).await;
                     crate::zone_enrich::proxy_search_covers(&mut result, &cover_proxy_base);
                     let _ = sender.send(result);
                 });

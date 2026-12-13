@@ -155,6 +155,10 @@ pub struct GlobalSearchResultInner {
     pub station: Option<GlobalSearchCategory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom: Option<GlobalSearchCategory>,
+    /// airable stations found through a KEF ([`crate::radio::airable`]): one more section of
+    /// the TuneIn answer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub airable: Option<GlobalSearchCategory>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub topresults: Option<GlobalSearchTopResults>,
     pub user: String,
@@ -183,6 +187,7 @@ impl GlobalSearchResultBody {
                 episodes: None,
                 station: None,
                 custom: None,
+                airable: None,
                 topresults: None,
                 user: "noUser".to_string(),
                 service: None,
@@ -625,6 +630,7 @@ mod tests {
                 episodes: None,
                 station: None,
                 custom: None,
+                airable: None,
                 topresults: None,
                 user: "noUser".into(),
                 service: None,
@@ -669,6 +675,7 @@ mod tests {
                         ..Default::default()
                     }],
                 }),
+                airable: None,
                 custom: Some(GlobalSearchCategory {
                     caption: "Custom".into(),
                     count: 0,
@@ -961,6 +968,34 @@ mod tests {
             v,
             json!({"audio_queue_event": [{"playerid": 4, "playerId": 4, "queuesize": 25, "restrictions": 1}]})
         );
+    }
+
+    #[tokio::test]
+    async fn an_airable_search_hit_plays_on_the_zones_speaker() {
+        let (api, mut rx) = api();
+        for (command, player) in [
+            (
+                "audio/5/serviceplay/radio/noUser/airable%3Aradio%3A1649039696902036",
+                5,
+            ),
+            (
+                "audio/6/playurl/airable:radio:1649039696902036/noshuffle",
+                6,
+            ),
+        ] {
+            send(&api, command).await;
+            match rx.recv().await {
+                Some(super::IoCommand::PlaySpeakerStation {
+                    player_id,
+                    kind,
+                    media,
+                }) => {
+                    assert_eq!((player_id.0, kind.as_str()), (player, "airable"));
+                    assert_eq!(media, json!({"airable": {"radioId": "1649039696902036"}}));
+                }
+                other => panic!("expected a speaker station, got {other:?}"),
+            }
+        }
     }
 
     #[tokio::test]

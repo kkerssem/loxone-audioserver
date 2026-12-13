@@ -17,7 +17,7 @@ use crate::{
         discovery::remember,
         map::status_to_player_state,
         plays_airable_radio, DiscoveredSpeaker, PlayMode, RepeatMode, SpeakerCommand, SpeakerEvent,
-        SpeakerKind, SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus,
+        SpeakerKind, SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus, AIRABLE_KIND,
     },
     zone_enrich::{enrich_zone_state, proxied_cover_url},
     zone_registry::{ZoneRegistry, ZoneUpdate},
@@ -98,7 +98,7 @@ pub(crate) fn plan_speaker_station(
         return Err("no speaker bound to zone");
     };
     let shared_station = plays_airable_radio(bound_kind)
-        && plays_airable_radio(favorite_kind)
+        && (plays_airable_radio(favorite_kind) || favorite_kind == AIRABLE_KIND)
         && airable_radio_id(&media).is_some();
     if !bound_kind.eq_ignore_ascii_case(favorite_kind) && !shared_station {
         return Err("saved from another kind of speaker");
@@ -982,6 +982,12 @@ mod tests {
             // Not on a Naim: its radio is another directory.
             assert!(plan_speaker_station(Some("naim_stream800"), saved, media.clone()).is_err());
         }
+        // A station from the airable search plays on either, not on a Naim.
+        let found = crate::speaker::airable_station_media("42");
+        for bound in ["kef_stream800", "beo"] {
+            assert!(plan_speaker_station(Some(bound), "airable", found.clone()).is_ok());
+        }
+        assert!(plan_speaker_station(Some("naim_stream800"), "airable", found).is_err());
         // A KEF station that is not airable radio (a podcast, …) stays on KEF.
         let podcast = serde_json::json!({"path": "airable:https://1.airable.io/id/airable/feed/7"});
         assert!(plan_speaker_station(Some("beo"), "kef_stream800", podcast).is_err());

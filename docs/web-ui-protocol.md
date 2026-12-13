@@ -317,6 +317,7 @@ Trace example: `spotify`, `local`, `tunein` keys with string arrays.
 | **Example** | `audio/cfg/globalsearch/spotify@qobuz:track#5,album#5,artist#5,playlist#5,episode#5,show#5/beatles` |
 | **Several providers** | The App (`GlobalSearchExt._getAvailableSources`) asks every provider from `describe` in one command, joined by `\|`: `spotify@qobuz:track#5,…\|tunein:station#5,custom#5/{query}` |
 | **Flow** | Immediate ack with `unique`, then one async broadcast per provider with its results (same `unique`, top-level `type`) |
+| **airable section** | The App shows only `local`, `tunein` and `spotify` results (`GlobalSearchExt._processResult`) and makes a section of every key of a TuneIn result (`_createSpecificTableContent`, stations first). So airable stations, found through a bound KEF W2 ([`radio::airable`](../src/radio/airable.rs)), are one more key of the TuneIn result: `airable` (caption `airable`), items with audiopath `airable:radio:<id>` and no `link`. A tap (`serviceplay`/`playurl`) or a room favorite of one plays it on the zone's KEF or B&O speaker (`PlaySpeakerStation`, kind `airable`). The KEF search may take up to 5 s before the TuneIn answer goes out |
 
 **Immediate response**
 

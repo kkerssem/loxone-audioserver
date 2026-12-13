@@ -234,6 +234,10 @@ What `getRows` shows (2026-12-05, read-only; the audioserver supports Qobuz only
 
 Spotify can only be played on these speakers from the Spotify app (Connect). Browsing it from the audioserver would need Spotify's own Web API with a Spotify login, which the audioserver does not have.
 
+## airable radio search (KEF)
+
+`getRows` of `airable:https://<n>.airable.io/airable/radios/search\?q\=%22<url-encoded query>%22` (backslashes as shown, as the KEF's Search form submits it) answers three filter folders (By Location, By Language, By Genre: `…/radios/filter/…`) and then the stations, each with `path` `airable:https://<n>.airable.io/id/airable/radio/<id>`, `title` and `icon`. LS60 (2026-12-13): "npo radio 2" and "radio paradise" answered in under half a second. The audioserver uses it for the airable section of the App's station search (`search_radio`); live check: `STREAM800_RADIO=<host> STREAM800_RADIO_QUERY="radio paradise" cargo test live_radio_search -- --ignored --nocapture` (reads only).
+
 ## Qobuz on a KEF (airable)
 
 A KEF has no `qobuz:` tree (`getRows qobuz:` answers HTTP 500 "Node at path 'qobuz:' does not exist"). Its Qobuz is one of the airable services, with the speaker's own Qobuz login (LS60, 2026-12-05, read-only):

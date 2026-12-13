@@ -89,6 +89,15 @@ pub async fn resolve_favorite_metadata(audiopath: &str) -> FavoriteMetadata {
         }
     }
 
+    // An airable station from the search.
+    if let Some(hit) = crate::radio::airable::known_station(&normalized) {
+        return FavoriteMetadata {
+            title: hit.name,
+            coverurl: hit.icon.unwrap_or_default(),
+            ..Default::default()
+        };
+    }
+
     // A Qobuz item seen while browsing or playing (no Qobuz lookup of our own).
     if let Some(info) = crate::qobuz::known_item(&normalized) {
         return FavoriteMetadata {

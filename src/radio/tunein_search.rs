@@ -273,6 +273,7 @@ async fn global_search_tunein_inner(
             episodes: None,
             station: station_cat,
             custom: custom_cat,
+            airable: None,
             topresults,
             user: "noUser".into(),
             service: None,
