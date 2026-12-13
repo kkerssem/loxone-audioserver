@@ -362,16 +362,9 @@ pub(super) fn airable_service_base(path: &str) -> Option<String> {
     })
 }
 
-/// The `mediaRoles` that play airable radio station `id` on a KEF, shaped as the speaker
-/// reports its own airable radio (LS60, 2026-11-19).
-pub(super) fn airable_radio_media(base: &str, id: &str) -> Value {
-    json!({
-        "type": "audio",
-        "audioType": "audioBroadcast",
-        "containerPlayable": true,
-        "path": format!("{base}/id/airable/radio/{id}"),
-        "mediaData": { "metaData": { "serviceID": "airableRadios", "live": true } },
-    })
+/// The airable path of radio station `id` under a KEF's airable `base` ([`airable_service_base`]).
+pub(super) fn airable_radio_path(base: &str, id: &str) -> String {
+    format!("{base}/id/airable/radio/{id}")
 }
 
 /// Name of the live station that plays (`mediaRoles.title`); the track title of a radio stream

@@ -304,6 +304,34 @@ impl Stream800 {
         parse_rows(path, body)
     }
 
+    /// A node's own description (`getData` with `roles=@all`), as `play` takes it in
+    /// `mediaRoles`. An airable radio station plays from this one, not from a description
+    /// built from its path alone (LS60 answers HTTP 500, 2026-12-13).
+    async fn get_item(&self, path: &str) -> Result<Value> {
+        let url = format!("http://{}/api/getData", self.host);
+        let body: Value = self
+            .http
+            .get(&url)
+            .timeout(BROWSE_REQUEST_TIMEOUT)
+            .query(&[("path", path), ("roles", "@all")])
+            .send()
+            .await
+            .map_err(|e| request_error(&format!("getData {path}"), e))?
+            .json()
+            .await
+            .with_context(|| format!("getData {path}: invalid json"))?;
+        // `roles=@all` answers the object itself; errors and `roles=value` come as usual.
+        let mut item = if body.is_object() && body.get("error").is_none() {
+            body
+        } else {
+            unwrap_get_data(path, body)?
+        };
+        if item.get("path").is_none() {
+            item["path"] = json!(path);
+        }
+        Ok(item)
+    }
+
     /// KEF: the base of its airable paths, from the `Qobuz` row of its `airable:` folder.
     async fn airable_base(&self) -> Result<String> {
         if let Some(base) = self.airable_base.lock().ok().and_then(|b| b.clone()) {
@@ -873,7 +901,8 @@ impl SpeakerBackend for Stream800 {
         let airable;
         let media = match media.get("beoradio").and(super::airable_radio_id(media)) {
             Some(id) if self.vendor == Vendor::Kef => {
-                airable = parse::airable_radio_media(&self.airable_base().await?, id);
+                let path = parse::airable_radio_path(&self.airable_base().await?, id);
+                airable = self.get_item(&path).await?;
                 &airable
             }
             _ => media,
