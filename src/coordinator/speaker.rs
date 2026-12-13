@@ -12,11 +12,12 @@ use crate::{
     player_state::{Mode, PlayerState, Playerid},
     remote::{IoCommand, IoEvent, Repeat},
     speaker::{
+        airable_radio_id,
         binding::{auto_bind_by_name, is_bound, resolve_targets, ZoneSpeakerTarget},
         discovery::remember,
         map::status_to_player_state,
-        DiscoveredSpeaker, PlayMode, RepeatMode, SpeakerCommand, SpeakerEvent, SpeakerKind,
-        SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus,
+        plays_airable_radio, DiscoveredSpeaker, PlayMode, RepeatMode, SpeakerCommand, SpeakerEvent,
+        SpeakerKind, SpeakerManager, SpeakerPower, SpeakerStation, SpeakerStatus,
     },
     zone_enrich::{enrich_zone_state, proxied_cover_url},
     zone_registry::{ZoneRegistry, ZoneUpdate},
@@ -85,8 +86,9 @@ pub(crate) fn current_speaker_station(
 }
 
 /// Commands that play a station favorite on the zone's speaker, or why it cannot (pure; see
-/// [`play_speaker_station`]). A favorite only plays on the kind of speaker it was saved from:
-/// another vendor's API does not know the station.
+/// [`play_speaker_station`]). A favorite only plays on the kind of speaker it was saved from,
+/// as another vendor's API does not know the station; except an airable radio station, which
+/// a KEF and a B&O speaker both play by its id ([`airable_radio_id`]).
 pub(crate) fn plan_speaker_station(
     bound_kind: Option<&str>,
     favorite_kind: &str,
@@ -95,7 +97,10 @@ pub(crate) fn plan_speaker_station(
     let Some(bound_kind) = bound_kind else {
         return Err("no speaker bound to zone");
     };
-    if !bound_kind.eq_ignore_ascii_case(favorite_kind) {
+    let shared_station = plays_airable_radio(bound_kind)
+        && plays_airable_radio(favorite_kind)
+        && airable_radio_id(&media).is_some();
+    if !bound_kind.eq_ignore_ascii_case(favorite_kind) && !shared_station {
         return Err("saved from another kind of speaker");
     }
     // No separate power-on: the speaker wakes itself into network playback for a station (a
@@ -960,6 +965,26 @@ mod tests {
             plan_speaker_station(Some("kef_stream800"), "naim_stream800", media.clone()).is_err()
         );
         assert!(plan_speaker_station(None, "naim_stream800", media).is_err());
+    }
+
+    #[test]
+    fn an_airable_station_plays_on_a_kef_and_a_beo() {
+        let kef = serde_json::json!({"path": "airable:https://1.airable.io/id/airable/radio/42"});
+        let beo = serde_json::json!({"beoradio": {"stationId": "42"}});
+        for (bound, saved, media) in [
+            ("beo", "kef_stream800", &kef),
+            ("kef_stream800", "beo", &beo),
+        ] {
+            assert_eq!(
+                plan_speaker_station(Some(bound), saved, media.clone()),
+                Ok(vec![SpeakerCommand::PlayStation(Arc::new(media.clone()))])
+            );
+            // Not on a Naim: its radio is another directory.
+            assert!(plan_speaker_station(Some("naim_stream800"), saved, media.clone()).is_err());
+        }
+        // A KEF station that is not airable radio (a podcast, …) stays on KEF.
+        let podcast = serde_json::json!({"path": "airable:https://1.airable.io/id/airable/feed/7"});
+        assert!(plan_speaker_station(Some("beo"), "kef_stream800", podcast).is_err());
     }
 
     #[test]

@@ -118,6 +118,7 @@ Live radio lists no `pause` control. A Naim ignores the toggle; a KEF LS60 answe
 
 - **A stopped live stream:** `player:player/data` `mediaRoles` read before the `stop`. Verified on an LS60 (airable radio) and a Mu-so (vTuner). This is how play restarts radio, how a radio station started from the speaker's app becomes a room favorite, and how radio comes back after a voice message.
 - **A `getRows` row:** a row is itself a `mediaRoles` object (see [Browsing](#browsing-getrows)). Verified on the Mu-so for a Qobuz album and Qobuz tracks.
+- **An airable radio station by its id (KEF):** a B&O Radio room favorite (`{"beoradio":{"stationId":…}}`) plays on a KEF as `{"type":"audio","audioType":"audioBroadcast","containerPlayable":true,"path":"airable:https://<n>.airable.io/id/airable/radio/<id>","mediaData":{"metaData":{"serviceID":"airableRadios","live":true}}}`, the shape the KEF reports for its own airable radio. `<n>` comes from the KEF's `airable:` folder (its Qobuz or Radio row). B&O Radio uses the same airable ids ([beo.md](beo.md#what-the-audioserver-does)).
 
 Not replayable:
 

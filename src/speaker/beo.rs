@@ -135,7 +135,7 @@ impl BeoState {
     }
 
     /// The B&O Radio station that plays, as a room favorite can play it again
-    /// ([`beoradio_station_id`]); `None` for any other source.
+    /// ([`super::airable_radio_id`]); `None` for any other source.
     fn station(&self) -> Option<Arc<SpeakerStation>> {
         if self.source() != "beoradio" || self.station_id.is_empty() {
             return None;
@@ -188,15 +188,6 @@ fn loxone_source(source: &str) -> &str {
         "linein" => "aux",
         other => other,
     }
-}
-
-/// B&O Radio station id in a room favorite's description (`{"beoradio":{"stationId":…}}`, see
-/// [`BeoState::station`]).
-fn beoradio_station_id(media: &Value) -> Option<&str> {
-    media
-        .pointer("/beoradio/stationId")
-        .and_then(Value::as_str)
-        .filter(|id| !id.is_empty())
 }
 
 /// Speaker id (`jid`) from `GET /BeoDevice`: `<typeNumber>.<itemNumber>.<serialNumber>@products.bang-olufsen.com`.
@@ -727,7 +718,8 @@ impl SpeakerBackend for Beo {
     /// A Loxone radio station (`{"audiopath": …}`), played through the speaker's renderer
     /// after waking it.
     async fn play_station(&self, media: &Value) -> Result<()> {
-        if let Some(station_id) = beoradio_station_id(media) {
+        // B&O Radio is airable: a KEF's airable station plays by the same id.
+        if let Some(station_id) = super::airable_radio_id(media) {
             return self.play_beoradio(station_id).await;
         }
         let Some(audiopath) = super::radio_audiopath(media) else {
@@ -1131,11 +1123,11 @@ mod tests {
             json!({"beoradio": {"stationId": "1649039696902036"}})
         );
         assert_eq!(
-            beoradio_station_id(&station.media),
+            crate::speaker::airable_radio_id(&station.media),
             Some("1649039696902036")
         );
         assert_eq!(
-            beoradio_station_id(&json!({"audiopath": "tunein:station:s1"})),
+            crate::speaker::airable_radio_id(&json!({"audiopath": "tunein:station:s1"})),
             None
         );
 
@@ -1370,6 +1362,15 @@ mod tests {
             let speaker = Beo::with_base(serve(fake.clone()).await);
             status_once_fed(&speaker).await;
             speaker.play_station(&favorite).await.unwrap();
+            assert_eq!(writes(&fake), vec![body(jid)]);
+
+            // A KEF's airable station is the same B&O Radio station.
+            let fake = fake_with(playing_feed(), "on");
+            let speaker = Beo::with_base(serve(fake.clone()).await);
+            status_once_fed(&speaker).await;
+            let kef = json!({"type": "audio",
+                             "path": "airable:https://1.airable.io/id/airable/radio/5965512847527862"});
+            speaker.play_station(&kef).await.unwrap();
             assert_eq!(writes(&fake), vec![body(jid)]);
         }
 

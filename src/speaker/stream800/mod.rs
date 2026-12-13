@@ -314,8 +314,8 @@ impl Stream800 {
             .rows
             .iter()
             .filter_map(|row| row.get("path").and_then(Value::as_str))
-            .find_map(crate::qobuz::airable_base)
-            .context("no qobuz in the speaker's airable services")?;
+            .find_map(parse::airable_service_base)
+            .context("no qobuz or radio in the speaker's airable services")?;
         if let Ok(mut cached) = self.airable_base.lock() {
             *cached = Some(base.clone());
         }
@@ -869,6 +869,15 @@ impl SpeakerBackend for Stream800 {
                 .play_audiopath(audiopath, woke, self.wake.timeout)
                 .await;
         }
+        // A B&O Radio favorite on a KEF: the same airable station (see `airable_radio_id`).
+        let airable;
+        let media = match media.get("beoradio").and(super::airable_radio_id(media)) {
+            Some(id) if self.vendor == Vendor::Kef => {
+                airable = parse::airable_radio_media(&self.airable_base().await?, id);
+                &airable
+            }
+            _ => media,
+        };
         self.radio.forget();
         self.play_after_wake(media).await?;
         self.keep_replayed_stream(media.clone());

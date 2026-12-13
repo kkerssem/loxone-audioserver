@@ -1097,10 +1097,41 @@ mod http {
     }
 
     #[tokio::test]
+    async fn a_kef_plays_a_beo_radio_favorite_as_its_airable_station() {
+        let (fake, router) = getdata_router(&fake_with(&[
+            (
+                "rows:airable:",
+                json!([{"title": "Radio", "path": "airable:https://1.airable.io/airable/radios"}]),
+            ),
+            (
+                PATH_KEF_SOURCE,
+                json!({"type": "kefPhysicalSource", "kefPhysicalSource": "wifi"}),
+            ),
+            (PATH_PLAYER_DATA, json!({"state": "stopped"})),
+        ]));
+        let addr = serve(fake.clone(), router.route("/api/getRows", get(get_rows))).await;
+        kef_on(&addr)
+            .play_station(&json!({"beoradio": {"stationId": "1649039696902036"}}))
+            .await
+            .unwrap();
+        let writes = fake.writes.lock().unwrap().clone();
+        assert_eq!(
+            writes.last().unwrap()["value"]["mediaRoles"],
+            json!({
+                "type": "audio",
+                "audioType": "audioBroadcast",
+                "containerPlayable": true,
+                "path": "airable:https://1.airable.io/id/airable/radio/1649039696902036",
+                "mediaData": { "metaData": { "serviceID": "airableRadios", "live": true } },
+            })
+        );
+    }
+
+    #[tokio::test]
     async fn a_kef_without_qobuz_says_so() {
         let (fake, router) = getdata_router(&fake_with(&[(
             "rows:airable:",
-            json!([{"title": "Radio", "path": "airable:https://1.airable.io/airable/radios"}]),
+            json!([{"title": "Podcasts", "path": "airable:https://1.airable.io/airable/feeds"}]),
         )]));
         let addr = serve(fake.clone(), router.route("/api/getRows", get(get_rows))).await;
         let err = kef_on(&addr)
