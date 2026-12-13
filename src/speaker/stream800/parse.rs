@@ -350,6 +350,23 @@ pub(super) fn station(player_data: &Value) -> Option<std::sync::Arc<SpeakerStati
     }))
 }
 
+/// The base of a KEF's airable paths (`airable:https://<n>.airable.io`), from the path of its
+/// Qobuz or Radio service in the `airable:` folder.
+pub(super) fn airable_service_base(path: &str) -> Option<String> {
+    crate::qobuz::airable_base(path).or_else(|| {
+        let base = path
+            .strip_prefix("airable:")?
+            .strip_suffix("/airable/radios")?;
+        base.starts_with("https://")
+            .then(|| format!("airable:{base}"))
+    })
+}
+
+/// The airable path of radio station `id` under a KEF's airable `base` ([`airable_service_base`]).
+pub(super) fn airable_radio_path(base: &str, id: &str) -> String {
+    format!("{base}/id/airable/radio/{id}")
+}
+
 /// Name of the live station that plays (`mediaRoles.title`); the track title of a radio stream
 /// is often the song (`"The The - Cognitive Dissident"`, airable on an LS60, 2026-11-19).
 pub(super) fn station_name(player_data: &Value) -> String {

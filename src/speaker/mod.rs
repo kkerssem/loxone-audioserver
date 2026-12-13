@@ -235,6 +235,30 @@ pub fn radio_audiopath(media: &serde_json::Value) -> Option<&str> {
     media.get("audiopath").and_then(serde_json::Value::as_str)
 }
 
+/// The airable radio station in a speaker's station description: a KEF's airable path
+/// (`airable:https://<n>.airable.io/id/airable/radio/<id>`) or B&O Radio's `stationId`. B&O
+/// Radio is airable: the same station has the same id on both (LS60 and Beoplay M3,
+/// 2026-12-13), so a favorite of one plays on the other.
+pub fn airable_radio_id(media: &serde_json::Value) -> Option<&str> {
+    let id = match media.pointer("/beoradio/stationId") {
+        Some(id) => id.as_str()?,
+        None => {
+            let path = media.get("path")?.as_str()?;
+            path.strip_prefix("airable:https://")?
+                .split_once("/id/airable/radio/")?
+                .1
+        }
+    };
+    (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+/// Speaker kinds that play airable radio stations by their id ([`airable_radio_id`]).
+pub fn plays_airable_radio(kind: &str) -> bool {
+    [SpeakerKind::KefStream800, SpeakerKind::Beo]
+        .iter()
+        .any(|k| k.as_str().eq_ignore_ascii_case(kind))
+}
+
 /// Local control API of one speaker.
 #[async_trait]
 pub trait SpeakerBackend: Send + Sync {
@@ -588,5 +612,27 @@ mod tests {
         assert_eq!(status.power, SpeakerPower::Standby);
         speaker.set_failing(true);
         assert!(speaker.pause().await.is_err());
+    }
+
+    #[test]
+    fn airable_radio_ids_from_kef_and_beo() {
+        use serde_json::json;
+        let id = "1268859263043850";
+        let kef = json!({"path": format!("airable:https://8.airable.io/id/airable/radio/{id}")});
+        assert_eq!(airable_radio_id(&kef), Some(id));
+        assert_eq!(
+            airable_radio_id(&json!({"beoradio": {"stationId": id}})),
+            Some(id)
+        );
+        for other in [
+            json!({"path": "airable:https://8.airable.io/id/qobuz/album/1"}),
+            json!({"path": "vtuner:abc"}),
+            json!({"beoradio": {"stationId": ""}}),
+            json!({"audiopath": "tunein:station:s1"}),
+        ] {
+            assert_eq!(airable_radio_id(&other), None, "{other}");
+        }
+        assert!(plays_airable_radio("beo") && plays_airable_radio("kef_stream800"));
+        assert!(!plays_airable_radio("naim_stream800") && !plays_airable_radio("kef_legacy"));
     }
 }
