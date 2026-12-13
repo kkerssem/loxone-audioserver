@@ -13,6 +13,9 @@
 //!   feed). Ignored while paused (the speaker answers 200 but keeps its level).
 //! - power: `PUT /BeoDevice/powerManagement/standby {"standby":{"powerState":"on"|"standby"}}`.
 //!   The API stays up in standby; waking resets the volume to the speaker's default level.
+//! - a B&O Radio station by id (a room favorite): `POST /BeoZone/Zone/ActiveSources` with
+//!   `{"primaryExperience":{"source":{"id":"beoradio:<jid>"}},"contentId":"<stationId>"}`. Plays
+//!   from pause, another source or standby (2026-12-13).
 //! - The HTTP server sometimes stalls for several seconds (a request then still takes effect),
 //!   so commands use a long timeout and run one at a time.
 
@@ -28,7 +31,9 @@ use tracing::debug;
 use crate::player_state::Mode;
 
 use super::manager::VOLUME_SETTLE;
-use super::{SpeakerBackend, SpeakerPower, SpeakerStatus};
+use super::{
+    SpeakerBackend, SpeakerPower, SpeakerStation, SpeakerStatus, STATION_AUDIOPATH_PREFIX,
+};
 use crate::upnp::stream::{RelayPolicy, RelayProfile, UpnpRadio, RADIO_PLAY_TIMEOUT};
 
 /// BeoNetRemote API port.
@@ -40,6 +45,7 @@ const PATH_LEVEL: &str = "/BeoZone/Zone/Sound/Volume/Speaker/Level";
 const PATH_MUTED: &str = "/BeoZone/Zone/Sound/Volume/Speaker/Muted";
 const PATH_STREAM: &str = "/BeoZone/Zone/Stream";
 const PATH_ACTIVE_SOURCES: &str = "/BeoZone/Zone/ActiveSources";
+const PATH_DEVICE: &str = "/BeoDevice";
 
 /// Command timeout: the speaker's server can stall for ~8 s and still apply the request.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(12);
@@ -80,6 +86,8 @@ pub struct BeoState {
     pub position_s: i64,
     pub live: bool,
     pub play_session: String,
+    /// B&O Radio station that plays (`NOW_PLAYING_NET_RADIO` `stationId`); `""` for anything else.
+    pub station_id: String,
     /// Speaker level in the speaker's own range (0..=`max_level`).
     pub level: u8,
     pub max_level: u8,
@@ -100,6 +108,7 @@ impl Default for BeoState {
             position_s: 0,
             live: false,
             play_session: String::new(),
+            station_id: String::new(),
             level: 0,
             max_level: DEFAULT_MAX_LEVEL,
             muted: false,
@@ -117,11 +126,27 @@ impl BeoState {
         self.position_s = 0;
         self.live = false;
         self.play_session.clear();
+        self.station_id.clear();
     }
 
     /// Short source name (`beoradio`, `spotify`, `googlecast`, …): the id before `:`.
     pub fn source(&self) -> &str {
         self.source_id.split(':').next().unwrap_or_default()
+    }
+
+    /// The B&O Radio station that plays, as a room favorite can play it again
+    /// ([`beoradio_station_id`]); `None` for any other source.
+    fn station(&self) -> Option<Arc<SpeakerStation>> {
+        if self.source() != "beoradio" || self.station_id.is_empty() {
+            return None;
+        }
+        Some(Arc::new(SpeakerStation {
+            audiopath: format!(
+                "{STATION_AUDIOPATH_PREFIX}{}",
+                crate::config::crc32_hex(format!("beoradio:{}", self.station_id).as_bytes())
+            ),
+            media: json!({ "beoradio": { "stationId": self.station_id } }),
+        }))
     }
 
     pub fn to_status(&self) -> SpeakerStatus {
@@ -146,8 +171,7 @@ impl BeoState {
             live: self.live,
             station_name: String::new(),
             play_session: self.play_session.clone(),
-            // B&O radio is not replayed from a description yet.
-            station: None,
+            station: self.station(),
             track_path: String::new(),
             list_path: String::new(),
             // Repeat and shuffle are not read from the B&O yet.
@@ -164,6 +188,31 @@ fn loxone_source(source: &str) -> &str {
         "linein" => "aux",
         other => other,
     }
+}
+
+/// B&O Radio station id in a room favorite's description (`{"beoradio":{"stationId":…}}`, see
+/// [`BeoState::station`]).
+fn beoradio_station_id(media: &Value) -> Option<&str> {
+    media
+        .pointer("/beoradio/stationId")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+}
+
+/// Speaker id (`jid`) from `GET /BeoDevice`: `<typeNumber>.<itemNumber>.<serialNumber>@products.bang-olufsen.com`.
+fn jid_from_device(device: &Value) -> Option<String> {
+    let id = device.pointer("/beoDevice/productId")?;
+    let part = |key: &str| {
+        id.get(key)
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    Some(format!(
+        "{}.{}.{}@products.bang-olufsen.com",
+        part("typeNumber")?,
+        part("itemNumber")?,
+        part("serialNumber")?
+    ))
 }
 
 /// Speaker level (0..=`max`) → Loxone 0–100.
@@ -267,7 +316,8 @@ pub fn apply_notification(state: &mut BeoState, object: &Value) {
             state.duration_s = 0;
             state.position_s = 0;
             state.live = true;
-            state.play_session = text(data, "/stationId");
+            state.station_id = text(data, "/stationId");
+            state.play_session = state.station_id.clone();
         }
         "NOW_PLAYING_STORED_MUSIC" => {
             state.title = text(data, "/name");
@@ -285,6 +335,7 @@ pub fn apply_notification(state: &mut BeoState, object: &Value) {
             state.live = state.duration_s == 0;
             state.play_session =
                 format!("{}/{}", text(data, "/playQueueItemId"), text(data, "/name"));
+            state.station_id.clear();
         }
         "NOW_PLAYING_ENDED" => {
             state.clear_now_playing();
@@ -449,6 +500,44 @@ impl Beo {
         let shared = Arc::downgrade(&self.shared);
         let base = self.base.clone();
         *feed = Some(tokio::spawn(run_feed(base, shared)));
+    }
+
+    /// The speaker's id: from the active source (`<source>:<jid>`), else `GET /BeoDevice`.
+    async fn jid(&self) -> Result<String> {
+        let state = self.state();
+        if let Some((_, jid)) = state.source_id.split_once(':') {
+            if !jid.is_empty() {
+                return Ok(jid.to_string());
+            }
+        }
+        let device: Value = self
+            .http
+            .get(format!("{}{PATH_DEVICE}", self.base))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        jid_from_device(&device).context("beo device without product id")
+    }
+
+    /// Play a B&O Radio station by its id: select `beoradio` with the station as `contentId`.
+    /// It plays from pause, another source or standby, waking the speaker itself (Beoplay M3,
+    /// 2026-12-13).
+    async fn play_beoradio(&self, station_id: &str) -> Result<()> {
+        let jid = self.jid().await?;
+        self.radio.forget();
+        *self.interrupted.lock().expect("interrupted lock") = None;
+        *self.interrupted_radio.lock().expect("interrupted lock") = None;
+        self.send(
+            reqwest::Method::POST,
+            PATH_ACTIVE_SOURCES,
+            Some(json!({
+                "primaryExperience": { "source": { "id": format!("beoradio:{jid}") } },
+                "contentId": station_id,
+            })),
+        )
+        .await
     }
 
     fn state(&self) -> BeoState {
@@ -638,6 +727,9 @@ impl SpeakerBackend for Beo {
     /// A Loxone radio station (`{"audiopath": …}`), played through the speaker's renderer
     /// after waking it.
     async fn play_station(&self, media: &Value) -> Result<()> {
+        if let Some(station_id) = beoradio_station_id(media) {
+            return self.play_beoradio(station_id).await;
+        }
         let Some(audiopath) = super::radio_audiopath(media) else {
             bail!("this speaker cannot play a station description");
         };
@@ -1023,6 +1115,65 @@ mod tests {
         assert_eq!(state.source(), "");
     }
 
+    #[test]
+    fn own_radio_station_can_be_played_again() {
+        let mut state = state_after(&fixture("beoradio")[..4]);
+        let station = state.to_status().station.expect("b&o radio station");
+        assert_eq!(
+            station.audiopath,
+            format!(
+                "{STATION_AUDIOPATH_PREFIX}{}",
+                crate::config::crc32_hex(b"beoradio:1649039696902036")
+            )
+        );
+        assert_eq!(
+            station.media,
+            json!({"beoradio": {"stationId": "1649039696902036"}})
+        );
+        assert_eq!(
+            beoradio_station_id(&station.media),
+            Some("1649039696902036")
+        );
+        assert_eq!(
+            beoradio_station_id(&json!({"audiopath": "tunein:station:s1"})),
+            None
+        );
+
+        // A new song keeps the station; music or the end of playback drops it.
+        apply_notification(
+            &mut state,
+            &json!({"notification":{"type":"NOW_PLAYING_NET_RADIO","data":{
+                "name":"NPO Radio 2","liveDescription":"Next song","stationId":"1649039696902036"}}}),
+        );
+        assert_eq!(
+            state.to_status().station.unwrap().audiopath,
+            station.audiopath
+        );
+        apply_notification(
+            &mut state,
+            &json!({"notification":{"type":"NOW_PLAYING_ENDED","data":{}}}),
+        );
+        assert!(state.to_status().station.is_none());
+        for other in ["cast", "dlna"] {
+            assert!(
+                state_after(&fixture(other)).to_status().station.is_none(),
+                "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn jid_comes_from_the_product_id() {
+        let device = json!({"beoDevice": {"productId": {
+            "productType": "CA17", "typeNumber": "2730", "serialNumber": "00000000",
+            "itemNumber": "1200316"}}});
+        assert_eq!(
+            jid_from_device(&device).as_deref(),
+            Some("2730.1200316.00000000@products.bang-olufsen.com")
+        );
+        assert_eq!(jid_from_device(&json!({"beoDevice": {}})), None);
+    }
+
     mod http {
         use super::*;
         use axum::{
@@ -1047,6 +1198,11 @@ mod tests {
             Json(json!({"standby":{"powerState": state}}))
         }
 
+        async fn device() -> Json<Value> {
+            Json(json!({"beoDevice": {"productId": {
+                "typeNumber": "2730", "itemNumber": "1200316", "serialNumber": "00000000"}}}))
+        }
+
         async fn record(
             State(fake): State<Fake>,
             uri: axum::http::Uri,
@@ -1066,6 +1222,7 @@ mod tests {
                 .route(PATH_LEVEL, put(record))
                 .route(PATH_MUTED, put(record))
                 .route(PATH_ACTIVE_SOURCES, post(record))
+                .route(PATH_DEVICE, get(device))
                 .route("/BeoZone/Zone/Stream/{*action}", post(record))
                 .with_state(fake);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1179,6 +1336,41 @@ mod tests {
             assert!(writes[0].starts_with("/BeoZone/Zone/ActiveSources "));
             assert!(writes[0].contains("beoradio:2730.1200316.00000000@products.bang-olufsen.com"));
             assert_eq!(writes[1], "/BeoZone/Zone/Stream/Play ");
+        }
+
+        #[tokio::test]
+        async fn a_radio_favorite_selects_its_station_by_id() {
+            let body = |jid: &str| {
+                format!(
+                    "/BeoZone/Zone/ActiveSources {}",
+                    json!({"primaryExperience": {"source": {"id": format!("beoradio:{jid}")}},
+                           "contentId": "5965512847527862"})
+                )
+            };
+            let favorite = json!({"beoradio": {"stationId": "5965512847527862"}});
+            let jid = "2730.1200316.00000000@products.bang-olufsen.com";
+
+            // Playing: the speaker id comes from the active source.
+            let fake = fake_with(playing_feed(), "on");
+            let speaker = Beo::with_base(serve(fake.clone()).await);
+            status_once_fed(&speaker).await;
+            speaker.play_station(&favorite).await.unwrap();
+            assert_eq!(writes(&fake), vec![body(jid)]);
+
+            // Asleep, no source: from GET /BeoDevice. No wake first: the speaker wakes itself.
+            let mut bytes = include_bytes!(
+                "../../tests/fixtures/speakers/beoplay_m3_notify_standby_wake.jsonl"
+            )
+            .to_vec();
+            let feed: String = drain_objects(&mut bytes)[..3]
+                .iter()
+                .map(|o| format!("{o}\n\n"))
+                .collect();
+            let fake = fake_with(feed, "standby");
+            let speaker = Beo::with_base(serve(fake.clone()).await);
+            status_once_fed(&speaker).await;
+            speaker.play_station(&favorite).await.unwrap();
+            assert_eq!(writes(&fake), vec![body(jid)]);
         }
 
         #[tokio::test]
