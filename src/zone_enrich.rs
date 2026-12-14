@@ -154,6 +154,7 @@ pub(crate) fn proxy_search_covers(body: &mut crate::remote::GlobalSearchResultBo
         &mut result.episodes,
         &mut result.station,
         &mut result.custom,
+        &mut result.airable,
     ]
     .into_iter()
     .flatten()

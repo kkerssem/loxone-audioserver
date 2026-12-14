@@ -235,12 +235,15 @@ pub fn radio_audiopath(media: &serde_json::Value) -> Option<&str> {
     media.get("audiopath").and_then(serde_json::Value::as_str)
 }
 
-/// The airable radio station in a speaker's station description: a KEF's airable path
-/// (`airable:https://<n>.airable.io/id/airable/radio/<id>`) or B&O Radio's `stationId`. B&O
-/// Radio is airable: the same station has the same id on both (LS60 and Beoplay M3,
-/// 2026-12-13), so a favorite of one plays on the other.
+/// The airable radio station in a station description: a KEF's airable path
+/// (`airable:https://<n>.airable.io/id/airable/radio/<id>`), B&O Radio's `stationId`, or
+/// [`airable_station_media`]. B&O Radio is airable: the same station has the same id on both
+/// (LS60 and Beoplay M3, 2026-12-13), so a favorite of one plays on the other.
 pub fn airable_radio_id(media: &serde_json::Value) -> Option<&str> {
-    let id = match media.pointer("/beoradio/stationId") {
+    let id = match media
+        .pointer("/beoradio/stationId")
+        .or_else(|| media.pointer("/airable/radioId"))
+    {
         Some(id) => id.as_str()?,
         None => {
             let path = media.get("path")?.as_str()?;
@@ -250,6 +253,24 @@ pub fn airable_radio_id(media: &serde_json::Value) -> Option<&str> {
         }
     };
     (!id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
+}
+
+/// `speaker_kind` of a station found by an airable radio search rather than saved from a
+/// speaker: it plays on any speaker that [`plays_airable_radio`].
+pub const AIRABLE_KIND: &str = "airable";
+
+/// The description of airable radio station `id` that a KEF and a B&O speaker both play.
+pub fn airable_station_media(id: &str) -> serde_json::Value {
+    serde_json::json!({ "airable": { "radioId": id } })
+}
+
+/// A radio station found by a speaker's own radio search ([`SpeakerBackend::search_radio`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RadioHit {
+    /// airable station id.
+    pub id: String,
+    pub name: String,
+    pub icon: Option<String>,
 }
 
 /// Speaker kinds that play airable radio stations by their id ([`airable_radio_id`]).
@@ -315,6 +336,13 @@ pub trait SpeakerBackend: Send + Sync {
     async fn browse(&self, path: &str, start: usize, count: usize) -> Result<ServiceRows> {
         let _ = (path, start, count);
         anyhow::bail!("this speaker cannot browse music services")
+    }
+
+    /// Up to `count` radio stations matching `query` in the speaker's own radio directory
+    /// (a KEF: airable).
+    async fn search_radio(&self, query: &str, count: usize) -> Result<Vec<RadioHit>> {
+        let _ = (query, count);
+        anyhow::bail!("this speaker cannot search radio stations")
     }
 
     /// How long a command may take; `None` uses the manager's poll timeout.

@@ -82,7 +82,7 @@ Open the Web/App UI on the same LAN. Media commands may arrive on **`ws://<audio
 
 | UI area | Wire command | Behaviour |
 |---------|--------------|-----------|
-| **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played on the speaker (UPnP) or via Cast |
+| **Radios** | `getradios`, `getservicefolder/local/…`, `globalsearch/tunein…` | TuneIn / custom streams, played on the speaker (UPnP) or via Cast. With a KEF W2 bound, the station search also lists airable stations (see below) |
 | **Music services** | `getservices`, `getservicefolder/spotify/qobuz/…`, `serviceplay` | Qobuz (shown as a Spotify-type account), browsed through a Naim or KEF speaker and played on the zone's Naim or KEF speaker; see below |
 | **Queue panel** | `getqueue`, `queue/play` | The Qobuz album or playlist the zone's Naim or KEF W2 plays from, with the playing track marked; tap a track to play from it. Empty otherwise |
 | **Library** (SD / NAS) | `getmediafolder/0` | **Not implemented** |
@@ -105,6 +105,8 @@ The Loxone App only knows Spotify-type music services, so Qobuz is presented as 
 ## Configuration
 
 `audioserver-config.json` has two sections: `loxone` (the Miniserver `setconfig` snapshot and its CRC) and `audioserver` (`players[]` with zone mappings, volume presets and room favorites).
+
+**airable stations in the search:** while a KEF W2 speaker (LS60, LSX II, LS50 Wireless II) is bound, the App's station search shows one more section, **airable**, with up to five stations from the KEF's own radio directory (airable, also B&O Radio's). These play natively on a zone with a KEF W2 or a B&O speaker, by their airable id, and can be room favorites there. They do not play on other zones (a first-generation KEF, a Naim, Cast): airable hands its streams only to a speaker logged into airable. It helps with stations TuneIn lacks, such as the Radio Paradise mixes.
 
 **Room favorites** are kept per zone in `audioserver-config.json`. A favorite of a TuneIn or custom station plays like a station picked in the app. A radio station started from a KEF or Naim speaker's own app, or on B&O Radio, can be a favorite too: the audioserver keeps the speaker's own description of the station (`speaker_kind`, `speaker_media`) and plays it on that zone's speaker again. Such a favorite only plays on the same kind of speaker, with one exception: B&O Radio is airable, the KEF radio, so a KEF (W2) radio favorite plays on a B&O speaker and the other way round. Copying a favorite to a room with a Naim or a first-generation KEF does not work. Qobuz items browsed in the Loxone App can be favorites (they play on a Naim or KEF speaker, see below). Qobuz Connect from the Qobuz app cannot: the speaker does not say what plays, and adding it is refused.
 

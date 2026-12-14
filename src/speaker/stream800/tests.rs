@@ -1131,6 +1131,13 @@ mod http {
         expected["path"] = json!(path);
         assert_eq!(writes.last().unwrap()["value"]["mediaRoles"], expected);
 
+        // A station from the airable search plays the same way.
+        kef.play_station(&crate::speaker::airable_station_media("1649039696902036"))
+            .await
+            .unwrap();
+        let writes = fake.writes.lock().unwrap().clone();
+        assert_eq!(writes.last().unwrap()["value"]["mediaRoles"], expected);
+
         // A station the speaker does not know is not played.
         let err = kef
             .play_station(&json!({"beoradio": {"stationId": "1"}}))
@@ -1138,6 +1145,45 @@ mod http {
             .unwrap_err();
         assert!(err.to_string().contains("does not exist"), "{err}");
         assert_eq!(fake.writes.lock().unwrap().len(), writes.len());
+    }
+
+    #[tokio::test]
+    async fn a_kef_searches_airable_radio_and_skips_the_filter_folders() {
+        let base = "airable:https://1.airable.io";
+        let search = format!(r"{base}/airable/radios/search\?q\=%22npo%20radio%202%22");
+        let station = |id: u64, title: &str| {
+            json!({"type": "container", "title": title,
+                   "icon": format!("http://static.airable.io/{id}.png"),
+                   "path": format!("{base}/id/airable/radio/{id}")})
+        };
+        let (fake, router) = getdata_router(&fake_with(&[
+            (
+                "rows:airable:",
+                json!([{"title": "Radio", "path": format!("{base}/airable/radios")}]),
+            ),
+            (
+                format!("rows:{search}").as_str(),
+                json!([
+                    {"type": "container", "title": "By Location",
+                     "path": format!(r"{base}/airable/radios/filter/origins\?q\=%22npo+radio+2%22")},
+                    station(1649039696902036, "NPO Radio 2"),
+                    station(1649039696902037, "NPO Radio 2 Soul & Jazz"),
+                ]),
+            ),
+        ]));
+        let addr = serve(fake, router.route("/api/getRows", get(get_rows))).await;
+        let hits = kef_on(&addr).search_radio("npo radio 2", 1).await.unwrap();
+        assert_eq!(
+            hits,
+            vec![crate::speaker::RadioHit {
+                id: "1649039696902036".into(),
+                name: "NPO Radio 2".into(),
+                icon: Some("http://static.airable.io/1649039696902036.png".into()),
+            }]
+        );
+        // A Naim has no airable radio.
+        let err = naim_on(&addr).search_radio("npo", 5).await.unwrap_err();
+        assert!(err.to_string().contains("only a kef"), "{err}");
     }
 
     #[tokio::test]
@@ -1929,4 +1975,21 @@ async fn live_queue() {
     let playing = crate::zone_queue::observe(9901, &status.list_path, &status.track_path, shuffle);
     println!("{total} rows; playing {playing:?}");
     assert!(playing.is_some(), "the playing track is not in the list");
+}
+
+/// A KEF's airable radio search, read-only (nothing plays):
+/// `STREAM800_RADIO=<host> STREAM800_RADIO_QUERY="radio paradise" cargo test live_radio_search -- --ignored --nocapture`
+#[tokio::test]
+#[ignore = "needs a real KEF (W2) speaker"]
+async fn live_radio_search() {
+    let host = std::env::var("STREAM800_RADIO").expect("STREAM800_RADIO=host");
+    let query = std::env::var("STREAM800_RADIO_QUERY").unwrap_or_else(|_| "npo radio 2".into());
+    let speaker = Stream800::new(&host, Vendor::Kef);
+    let started = std::time::Instant::now();
+    let hits = speaker.search_radio(&query, 5).await.unwrap();
+    println!("{} hits in {:?}", hits.len(), started.elapsed());
+    for hit in &hits {
+        println!("{} | {}", hit.id, hit.name);
+    }
+    assert!(!hits.is_empty(), "no stations for {query:?}");
 }

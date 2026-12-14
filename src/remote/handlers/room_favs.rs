@@ -277,12 +277,16 @@ impl Api {
                     start: None,
                 }
             }
-            (None, None) => IoCommand::Play(
-                playerid,
-                Some(PlayOpts {
-                    id: audiopath_for_playback(&fav.audiopath),
-                }),
-            ),
+            // An airable station from the search plays on the zone's KEF or B&O by its id.
+            (None, None) => match crate::radio::airable::station_id(&fav.audiopath) {
+                Some(id) => crate::radio::airable::play_command(playerid, id),
+                None => IoCommand::Play(
+                    playerid,
+                    Some(PlayOpts {
+                        id: audiopath_for_playback(&fav.audiopath),
+                    }),
+                ),
+            },
         };
         self.sender.send(command_for_fav).await?;
         build_wire_result_response(

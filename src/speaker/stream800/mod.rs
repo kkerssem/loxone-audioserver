@@ -897,9 +897,11 @@ impl SpeakerBackend for Stream800 {
                 .play_audiopath(audiopath, woke, self.wake.timeout)
                 .await;
         }
-        // A B&O Radio favorite on a KEF: the same airable station (see `airable_radio_id`).
+        // An airable station by its id alone (a B&O Radio favorite, a search hit): the KEF
+        // plays it from its own description of the station (see `airable_radio_id`).
         let airable;
-        let media = match media.get("beoradio").and(super::airable_radio_id(media)) {
+        let by_id = super::airable_radio_id(media).filter(|_| media.get("path").is_none());
+        let media = match by_id {
             Some(id) if self.vendor == Vendor::Kef => {
                 let path = parse::airable_radio_path(&self.airable_base().await?, id);
                 airable = self.get_item(&path).await?;
@@ -1011,6 +1013,17 @@ impl SpeakerBackend for Stream800 {
             return self.get_rows(&folder, start, count).await;
         }
         self.get_rows(path, start, count).await
+    }
+
+    /// A KEF's airable radio search, as its app's Search folder submits it (LS60, 2026-12-13).
+    async fn search_radio(&self, query: &str, count: usize) -> Result<Vec<super::RadioHit>> {
+        if self.vendor != Vendor::Kef {
+            bail!("only a kef searches airable radio");
+        }
+        let path = parse::airable_radio_search_path(&self.airable_base().await?, query);
+        // The first rows are filters (by location, language, genre); stations follow.
+        let page = self.get_rows(&path, 0, count + 5).await?;
+        Ok(parse::radio_hits(&page.rows, count))
     }
 
     async fn seek(&self, seconds: u32) -> Result<()> {
