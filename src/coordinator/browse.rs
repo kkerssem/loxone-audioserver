@@ -44,11 +44,10 @@ pub(crate) async fn handle_get_service_folder(
     }
 }
 
-/// The speaker airable radio is searched through: a bound KEF (W2), one that answers first.
+/// The speaker airable radio is searched through: a bound KEF (W2) not known to be
+/// unreachable, so a KEF that is gone does not hold up every station search.
 pub(crate) fn radio_search_backend(manager: &SpeakerManager) -> Option<Arc<dyn SpeakerBackend>> {
-    manager
-        .first_speaker_preferring(|kind| kind == SpeakerKind::KefStream800, |_| true)
-        .map(|(_, backend)| backend)
+    manager.first_reachable_speaker(|kind| kind == SpeakerKind::KefStream800)
 }
 
 /// The TuneIn search, with the stations `radio_search` finds in airable as one more section.

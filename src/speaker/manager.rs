@@ -363,6 +363,22 @@ impl SpeakerManager {
             .map(|(_, zone)| (zone.target.speaker_id.clone(), Arc::clone(&zone.backend)))
     }
 
+    /// Backend of a bound speaker whose kind matches and that is not known to be unreachable
+    /// (one that is on first, then the lowest zone id), for a call that should not wait on a
+    /// speaker that is gone.
+    pub fn first_reachable_speaker(
+        &self,
+        matches: impl Fn(SpeakerKind) -> bool,
+    ) -> Option<Arc<dyn SpeakerBackend>> {
+        self.zones
+            .iter()
+            .filter(|(_, zone)| matches(zone.target.kind))
+            .map(|(player_id, zone)| (power_rank(zone), *player_id, zone))
+            .filter(|(rank, _, _)| *rank < 2)
+            .min_by_key(|(rank, player_id, _)| (*rank, *player_id))
+            .map(|(_, _, zone)| Arc::clone(&zone.backend))
+    }
+
     /// Backend of the bound speaker `speaker_id`, when its kind matches and it is not known
     /// to be unreachable.
     pub fn backend_of_speaker(
@@ -896,6 +912,45 @@ mod tests {
         let (run, next) = merge_volume_steps(SpeakerCommand::Pause, &mut rx);
         assert_eq!((run, next), (SpeakerCommand::Pause, None));
         assert_eq!(rx.try_recv().unwrap(), SpeakerCommand::SetVolume(20));
+    }
+
+    #[tokio::test]
+    async fn a_speaker_that_is_gone_is_not_reachable() {
+        let status = |power| SpeakerStatus {
+            power,
+            ..Default::default()
+        };
+        let kef_gone = FakeSpeaker::with_status(status(SpeakerPower::Unreachable));
+        let kef_asleep = FakeSpeaker::with_status(status(SpeakerPower::Standby));
+        let (tx, mut rx) = mpsc::channel(32);
+        let (gone, asleep) = (Arc::clone(&kef_gone), Arc::clone(&kef_asleep));
+        let connector: Connector = Arc::new(move |_, host: &str| {
+            let fake = if host == "gone" { &gone } else { &asleep };
+            Some(Arc::clone(fake) as Arc<dyn SpeakerBackend>)
+        });
+        let mut manager = SpeakerManager::with_connector(tx, connector, fast());
+        let kef = |player_id, host: &str| ZoneSpeakerTarget {
+            player_id,
+            speaker_id: host.into(),
+            kind: SpeakerKind::KefStream800,
+            host: host.into(),
+        };
+        let is_kef = |kind| kind == SpeakerKind::KefStream800;
+
+        // Only a KEF that is gone: none.
+        manager.sync(&[kef(1, "gone")]);
+        status_matching(&mut rx, |s| s.power == SpeakerPower::Unreachable).await;
+        assert!(manager.first_reachable_speaker(is_kef).is_none());
+
+        // A sleeping KEF in a later zone answers instead.
+        manager.sync(&[kef(1, "gone"), kef(2, "asleep")]);
+        status_matching(&mut rx, |s| s.power == SpeakerPower::Standby).await;
+        let backend = manager.first_reachable_speaker(is_kef).unwrap();
+        assert!(Arc::ptr_eq(
+            &backend,
+            &(Arc::clone(&kef_asleep) as Arc<dyn SpeakerBackend>)
+        ));
+        assert!(manager.first_reachable_speaker(|_| false).is_none());
     }
 
     #[tokio::test]
