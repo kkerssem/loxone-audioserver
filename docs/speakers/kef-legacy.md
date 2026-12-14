@@ -65,4 +65,5 @@ Other apps use the renderer too: Roon had left its own `NextURI` (a FLAC URL) on
 
   The zone shows the station's name and cover. Its audiopath stays `tunein:station:…`, so room favorites, the last played item and Play from standby work as for Cast radio.
 - **Pause** on that radio sends `Stop`. The zone shows it as paused, and Play restarts it. After standby, Play loads the stream again.
+- **Pause** on a track another app sent (a Qobuz Connect bridge, told apart from our radio by the DIDL title in `GetPositionInfo`) sends `Pause`, so Play resumes it where it was: a `Stop` would drop its position (Play then starts it over) and show "No music selected". If the speaker refuses that `Pause` (another app's live stream), it is stopped.
 - **Not yet:** voice messages, and showing what the KEF Stream app, AirPlay or Spotify plays. Those don't go through this UPnP renderer as far as we know; this is unchecked.

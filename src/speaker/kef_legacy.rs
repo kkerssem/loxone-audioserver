@@ -301,6 +301,21 @@ impl KefLegacy {
         self.stream.lock().expect("stream lock").clone()
     }
 
+    /// Whether the renderer still has the stream we started, not a track another app sent
+    /// since (a Qobuz Connect bridge). Unknown counts as ours: live radio needs a stop.
+    async fn plays_our_stream(&self) -> bool {
+        let Some(played) = self.played() else {
+            return false;
+        };
+        match self.soap("GetPositionInfo", "").await {
+            Ok(position) => is_our_stream(&played, &position),
+            Err(e) => {
+                debug!(error = %e, "kef upnp position failed");
+                true
+            }
+        }
+    }
+
     /// Status of what plays on the Wi-Fi input (UPnP). A failed lookup shows nothing playing
     /// rather than failing the whole poll: the control API already answered.
     async fn wifi_status(&self, status: &mut SpeakerStatus) {
@@ -314,12 +329,9 @@ impl KefLegacy {
             }
         };
         let position = position.unwrap_or_default();
-        let title = xml_field(&position, "TrackMetaData")
-            .and_then(|meta| xml_field(&meta, "dc:title"))
-            .unwrap_or_default();
         let ours = self
             .played()
-            .filter(|played| !title.is_empty() && played.title == title);
+            .filter(|played| is_our_stream(played, &position));
         status.mode = transport_mode(&state, ours.is_some());
         status.position_s = xml_field(&position, "RelTime")
             .and_then(|t| hms_seconds(&t))
@@ -339,6 +351,14 @@ impl KefLegacy {
             None => foreign_track(&position, status),
         }
     }
+}
+
+/// The renderer's track (`GetPositionInfo`) is `played`: the title we sent with it.
+fn is_our_stream(played: &PlayedStream, position: &str) -> bool {
+    let title = xml_field(position, "TrackMetaData")
+        .and_then(|meta| xml_field(&meta, "dc:title"))
+        .unwrap_or_default();
+    !title.is_empty() && played.title == title
 }
 
 /// What another app plays on the Wi-Fi input over UPnP (e.g. a Qobuz Connect bridge such as
@@ -390,12 +410,17 @@ impl SpeakerBackend for KefLegacy {
 
     async fn pause(&self) -> Result<()> {
         // Live radio has no pause on this speaker (HTTP 500): stop it, play restarts it.
-        let action = if self.played().is_some() {
-            "Stop"
-        } else {
-            "Pause"
-        };
-        self.soap(action, "").await.map(|_| ())
+        if self.plays_our_stream().await {
+            return self.soap("Stop", "").await.map(|_| ());
+        }
+        // A track another app sent (a Qobuz Connect bridge) pauses, so play resumes it where
+        // it was: a stop would drop it, and play would start it over.
+        if let Err(e) = self.soap("Pause", "").await {
+            // Another app's live stream cannot pause either.
+            warn!(error = %e, "kef pause refused; stopping instead");
+            return self.soap("Stop", "").await.map(|_| ());
+        }
+        Ok(())
     }
 
     async fn set_volume(&self, level: u8) -> Result<()> {
@@ -669,6 +694,7 @@ mod tests {
                                 "<errorDescription>Action Failed</errorDescription>".into(),
                             )
                         }
+                        "Pause" => *s.transport.lock().unwrap() = "PAUSED_PLAYBACK".into(),
                         _ => {}
                     }
                     ok(String::new())
@@ -776,6 +802,43 @@ mod tests {
         assert_eq!(status.title, "Album track");
         assert!(!status.live && status.station.is_none());
         assert_eq!(status.position_s, 7);
+    }
+
+    #[tokio::test]
+    async fn a_track_another_app_sent_pauses_and_resumes() {
+        let speaker = fake::Speaker {
+            source: Arc::new(Mutex::new(0x02)),
+            transport: Arc::new(Mutex::new("NO_MEDIA_PRESENT".into())),
+            ..Default::default()
+        };
+        let backend = fake::serve(speaker.clone()).await;
+        // Our radio played earlier; then a Qobuz Connect bridge sent a track.
+        backend.play_station(&station()).await.unwrap();
+        *speaker.title.lock().unwrap() = "La Loquilla".into();
+        speaker.actions.lock().unwrap().clear();
+
+        backend.pause().await.unwrap();
+        assert_eq!(speaker.actions.lock().unwrap().clone(), ["Pause"]);
+        let status = backend.status().await.unwrap();
+        assert_eq!(status.mode, Some(Mode::Pause));
+        assert_eq!(status.title, "La Loquilla");
+        backend.play().await.unwrap();
+        assert_eq!(speaker.actions.lock().unwrap().clone(), ["Pause", "Play"]);
+        assert_eq!(backend.status().await.unwrap().mode, Some(Mode::Play));
+    }
+
+    #[tokio::test]
+    async fn a_stream_another_app_sent_that_cannot_pause_is_stopped() {
+        let speaker = fake::Speaker {
+            source: Arc::new(Mutex::new(0x02)),
+            transport: Arc::new(Mutex::new("PLAYING".into())),
+            title: Arc::new(Mutex::new("Someone's radio".into())),
+            refuse_pause: true,
+            ..Default::default()
+        };
+        let backend = fake::serve(speaker.clone()).await;
+        backend.pause().await.unwrap();
+        assert_eq!(speaker.actions.lock().unwrap().clone(), ["Pause", "Stop"]);
     }
 
     #[test]
