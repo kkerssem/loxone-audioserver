@@ -685,7 +685,7 @@ State changes are also pushed as `audio_event` after transport (empty `*_result`
 
 ### Loudness (LoudnessSwitch)
 
-Feature gate: `LoudnessSwitch` requires API **1.6** and firmware **18.1.0.0+** in App 17.3 (`shared-app.js`; was **17.1.05.31+** in the earlier `comps.js`). We report `17.1.05.05`, so App 17.3 likely hides the switch; the handlers stay for older Apps. The zone **preferences** screen calls `getLoudness(playerid)` on mount and `setLoudness(playerid, enabled)` when the user toggles the switch (i18n `audio-server.settings.loudness.title` / `.desc`).
+Feature gate: `LoudnessSwitch` requires API **1.6** and firmware **18.1.0.0+** in App 17.3 (`shared-app.js`; was **17.1.05.31+** in the earlier `comps.js`). We report `17.1.05.05` by default, so App 17.3 likely hides the switch; the handlers stay for older Apps. `AUDIOSERVER_FIRMWARE=18.1.0.0` (`--firmware`) reports a version that shows it. The zone **preferences** screen calls `getLoudness(playerid)` on mount and `setLoudness(playerid, enabled)` when the user toggles the switch (i18n `audio-server.settings.loudness.title` / `.desc`).
 
 | Path | Direction | Response |
 |------|-----------|----------|

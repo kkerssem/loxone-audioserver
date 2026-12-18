@@ -60,6 +60,10 @@ struct Args {
     /// Host/IP for cover art and HTTP on 7091 (default: auto-detect LAN IPv4)
     #[arg(long, env = "AUDIOSERVER_PUBLIC_HOST")]
     public_host: Option<String>,
+    /// Audioserver firmware version reported to the Miniserver, Config and the App, e.g.
+    /// 18.1.0.0 (default: 17.1.05.05); the App enables features by it
+    #[arg(long, env = "AUDIOSERVER_FIRMWARE", value_parser = parse_firmware)]
+    firmware: Option<String>,
     /// Timestamps on log lines; turn off for runtimes that add their own (true/false, yes/no, 1/0)
     #[arg(
         long,
@@ -102,6 +106,22 @@ fn parse_serial(value: &str) -> Result<String, String> {
         Ok(discovery::normalize_serial(value))
     } else {
         Err(SERIAL_HELP.to_string())
+    }
+}
+
+/// A Loxone firmware version: four dot-separated numbers (`17.1.05.05`, `18.1.0.0`). Blank
+/// means "not set", as for an empty variable in a container definition.
+fn parse_firmware(value: &str) -> Result<String, String> {
+    let value = value.trim();
+    let parts: Vec<&str> = value.split('.').collect();
+    let valid = parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= 4 && p.bytes().all(|b| b.is_ascii_digit()));
+    if value.is_empty() || valid {
+        Ok(value.to_string())
+    } else {
+        Err("set AUDIOSERVER_FIRMWARE (or --firmware) to four numbers, e.g. 18.1.0.0".into())
     }
 }
 
@@ -167,6 +187,7 @@ async fn main() -> Result<()> {
         non_empty(args.name),
         non_empty(args.hostname),
         non_empty(args.public_host),
+        non_empty(args.firmware),
         shutdown,
     )
     .await
@@ -198,11 +219,16 @@ async fn run_serve_daemon(
     name: Option<String>,
     hostname: Option<String>,
     public_host: Option<String>,
+    firmware: Option<String>,
     shutdown: impl std::future::Future<Output = Result<()>>,
 ) -> Result<()> {
     use tokio::sync::{broadcast, mpsc};
 
-    let app_config = app_config::AppConfig::new(serial, name, hostname, public_host)?;
+    let mut app_config = app_config::AppConfig::new(serial, name, hostname, public_host)?;
+    if let Some(firmware) = firmware {
+        info!(firmware = %firmware, "reporting the configured firmware version");
+        app_config.version = firmware;
+    }
     proxy_sign::init(&app_config.relay_signing_secret()?);
     info!(
         public_host = %app_config.public_host,
@@ -317,6 +343,34 @@ mod tests {
     fn health_subcommand_parses() {
         let args = Args::try_parse_from(["loxone-audioserver", "health"]).unwrap();
         assert!(matches!(args.command, Some(Command::Health)));
+    }
+
+    #[test]
+    fn firmware_is_four_numbers_or_unset() {
+        assert_eq!(parse_firmware(" 18.1.0.0 ").unwrap(), "18.1.0.0");
+        assert_eq!(parse_firmware("17.1.05.05").unwrap(), "17.1.05.05");
+        assert_eq!(parse_firmware("").unwrap(), "", "blank: the default");
+        for bad in [
+            "18",
+            "18.1",
+            "18.1.0",
+            "18.1.0.0.0",
+            "18.x.0.0",
+            "18..0.0",
+            "v18.1.0.0",
+        ] {
+            assert!(parse_firmware(bad).is_err(), "{bad:?} accepted");
+        }
+        let args = Args::try_parse_from([
+            "loxone-audioserver",
+            "--serial",
+            "504F94FF1BB3",
+            "--firmware",
+            "18.1.0.0",
+        ])
+        .unwrap();
+        assert_eq!(non_empty(args.firmware).as_deref(), Some("18.1.0.0"));
+        assert!(Args::try_parse_from(["loxone-audioserver", "--firmware", "18.1"]).is_err());
     }
 
     #[test]
