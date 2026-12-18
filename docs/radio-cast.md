@@ -29,6 +29,8 @@ Some renderers get the stream through the audioserver's relay on 7091 (`/cors-pr
 | KEF W2 (LS60) | Every stream | It closes the connection for internet radio URLs given directly |
 | Beoplay M3 | Every stream, at `/cors-proxy/stream/beo` | It checks the server's `Content-Type`: `audio/flac` is sent as `audio/x-flac`, `audio/aac` / `audio/aacp` as `audio/vnd.dlna.adts` |
 
+A custom station with a login (see [below](#custom-stations-with-a-login)) is relayed on every speaker, and the relay logs in.
+
 Probes behind this: [speakers/README.md](speakers/README.md#upnp-renderers).
 
 ## Architecture
@@ -53,7 +55,7 @@ sequenceDiagram
   AS->>Cast: transport
 ```
 
-Through Cast there is no stream proxy: the Cast device fetches the HTTPS URL directly.
+Through Cast there is no stream proxy: the Cast device fetches the HTTPS URL directly. The exception is a custom station with a login: Cast loads it from the relay too.
 
 ## V2 wire matrix
 
@@ -74,7 +76,16 @@ TuneIn async broadcast uses a **flat** `globalsearch_result` (`station` / `custo
 | `PUT /audio/cfg/radios/coverurl/{id}` | HTTP 200 + `{}` (raw image body); emits `customurl_changed_event: []` | [`ws.rs`](../src/remote/ws.rs), [`custom_streams.rs`](../src/radio/custom_streams.rs) |
 | `GET /audio/cfg/radios/coverurl/{id}` | stored cover bytes (`Content-Type: image/jpeg` etc.) | same |
 
+`{url}` may be followed by `/?q&{login}`, the station's user name and password ([below](#custom-stations-with-a-login)).
+
 After add/modify/cover upload the server pushes `{"customurl_changed_event":[]}` on 7091 (and 7095) so the custom radio browse list reloads. `coverurl` includes `?v={timestamp}` to bust the client cover cache when the image changes.
+
+### Custom stations with a login
+
+App 17.x lets a custom station have a user name and password for a stream behind HTTP basic auth (feature `AuthenticatedCustomUrls`, firmware 17.0+; we report 17.1). The App sends them after the URL in `radios/add` and `radios/modify`: `…/{url}/?q&{login}`, where `{login}` is base64url of `auth=` followed by the base64 RSA encryption (PKCS#1 v1.5, JSEncrypt) of base64 `user:password`, with the key from `audio/cfg/getkey` (App 17.3 `_createEncodedBasicAuthParamsForCustomRadio`).
+
+- **Stored:** decrypted with our private key and kept with the station in `custom-radios.json` (`auth`). A login that does not decrypt is dropped with a warning; the station is still saved. `radios/modify` without a login keeps the one the station has: the App only sends it when it was entered again.
+- **Never sent on:** browse answers carry only the stream URL, and every player gets the stream through the relay (`/cors-proxy/stream/…`), which logs in upstream (`with_stream_credentials`). Speakers relay it whatever their rule above; Cast loads the relay URL instead of the stream.
 
 ### Play path (V2)
 
@@ -157,6 +168,7 @@ Status queries prefer Cast radio state (enriched like fan-out: Loxone envelope, 
 5. Pause/resume on speaker → Loxone UI follows
 6. Stop on speaker → zone cleared; UI idle; new play needs `serviceplay`
 7. Add custom stream via `radios/add` → appears under Custom → plays
+7a. Add a custom stream behind a login (user name and password in the App) → plays on a speaker and through Cast; the speaker's stream URL is the relay's, without the password
 8. Edit custom stream with cover image → `PUT /audio/cfg/radios/coverurl/{id}` then `radios/modify` → cover visible in browse
 9. Two zones, two stations concurrently (parallel Cast sessions)
 10. Play radio on UI device A → open same audioserver on UI device B → zone shows playing (multi-client sync)

@@ -380,7 +380,12 @@ async fn relay(
     let fetch_url = proxy_fetch_url(&query.url, &cache_bust);
     let logged = loggable_url(&query.url);
     debug!(port = 7091, api = "remote", url = %logged, "cors-proxy fetch");
-    let mut reqwest_response = match client.get(&fetch_url).send().await {
+    let mut request = client.get(&fetch_url);
+    if stream.is_some() {
+        // A custom station's stream behind a login: we log in, the speaker does not.
+        request = crate::radio::with_stream_credentials(request, &query.url).await;
+    }
+    let mut reqwest_response = match request.send().await {
         Ok(response) => response,
         Err(error) => {
             warn!(port = 7091, api = "remote", url = %logged, error = %error.without_url(), "cors-proxy request failed");
