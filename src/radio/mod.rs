@@ -14,7 +14,10 @@ pub use audiopath::{
     is_radio_audiopath, is_radio_service, parse_serviceplay_item_id, AUDIOTYPE_CUSTOM_FILE,
     AUDIOTYPE_RADIO,
 };
-pub use custom_streams::{CustomRadioError, CustomRadioStore};
+pub use custom_streams::{
+    decode_stream_auth, stream_credentials, with_stream_credentials, CustomRadioError,
+    CustomRadioStore, StreamAuth,
+};
 pub use search_cache::remember_tunein_query;
 pub use state::build_radio_player_state;
 pub use tunein_api::station_metadata;

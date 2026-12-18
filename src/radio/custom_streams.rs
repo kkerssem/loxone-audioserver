@@ -17,6 +17,74 @@ pub struct CustomRadioStation {
     pub url: String,
     #[serde(default)]
     pub coverurl: Option<String>,
+    /// Login of a stream behind HTTP basic auth. Never sent to the App or a speaker: such a
+    /// stream always plays through our relay, which logs in ([`with_stream_credentials`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth: Option<StreamAuth>,
+}
+
+/// User name and password of a custom station's stream (App: `AuthenticatedCustomUrls`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamAuth {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for StreamAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamAuth")
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+/// The login in a `radios/add` or `radios/modify` command, the part after `/?q&`: base64url
+/// of `auth=` and the base64 RSA encryption (PKCS#1 v1.5, our `getkey` key, as JSEncrypt
+/// does) of base64 `user:password` (App 17.3 `_createEncodedBasicAuthParamsForCustomRadio`).
+pub fn decode_stream_auth(param: &str, key: &rsa::PrivateKey) -> Result<StreamAuth> {
+    use base64::prelude::*;
+    let param = param.split(['/', '&']).next().unwrap_or_default().trim();
+    let outer = BASE64_URL_SAFE_NO_PAD
+        .decode(param.trim_end_matches('='))
+        .context("auth parameter is not base64url")?;
+    let outer = String::from_utf8(outer).context("auth parameter is not text")?;
+    let cipher = outer
+        .strip_prefix("auth=")
+        .context("auth parameter without auth=")?;
+    let cipher = BASE64_STANDARD
+        .decode(cipher.trim())
+        .context("encrypted login is not base64")?;
+    let plain = key
+        .decrypt(rsa::Pkcs1v15Encrypt, &cipher)
+        .map_err(|e| anyhow::anyhow!("decrypt login: {e}"))?;
+    let login = BASE64_STANDARD
+        .decode(plain)
+        .context("decrypted login is not base64")?;
+    let login = String::from_utf8(login).context("decrypted login is not text")?;
+    let (username, password) = login
+        .split_once(':')
+        .context("login without user:password")?;
+    Ok(StreamAuth {
+        username: username.to_string(),
+        password: password.to_string(),
+    })
+}
+
+/// The login of the custom station that streams from `url`, if it has one.
+pub async fn stream_credentials(url: &str) -> Option<StreamAuth> {
+    CustomRadioStore::new(None).credentials_for(url).await
+}
+
+/// `request` for `url`, logged in when it is a custom station's stream with a login.
+pub async fn with_stream_credentials(
+    request: reqwest::RequestBuilder,
+    url: &str,
+) -> reqwest::RequestBuilder {
+    match stream_credentials(url).await {
+        Some(auth) => request.basic_auth(auth.username, Some(auth.password)),
+        None => request,
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -68,7 +136,12 @@ impl CustomRadioStore {
         self.load().await
     }
 
-    pub async fn add(&self, name: &str, url: &str) -> Result<CustomRadioStation> {
+    pub async fn add(
+        &self,
+        name: &str,
+        url: &str,
+        auth: Option<StreamAuth>,
+    ) -> Result<CustomRadioStation> {
         validate_stream_url(url)?;
         let mut stations = self.load().await?;
         let station = CustomRadioStation {
@@ -76,6 +149,7 @@ impl CustomRadioStore {
             name: name.to_string(),
             url: url.to_string(),
             coverurl: None,
+            auth,
         };
         stations.push(station.clone());
         self.save(&stations).await?;
@@ -96,11 +170,14 @@ impl CustomRadioStore {
         Ok(true)
     }
 
+    /// Rename or repoint station `id`. `auth`: a new login; `None` keeps the one it has (the
+    /// App sends the login only when it was entered again).
     pub async fn modify(
         &self,
         id: &str,
         name: &str,
         url: &str,
+        auth: Option<StreamAuth>,
     ) -> Result<Option<CustomRadioStation>> {
         validate_stream_url(url)?;
         let mut stations = self.load().await?;
@@ -109,6 +186,9 @@ impl CustomRadioStore {
             if s.id == id {
                 s.name = name.to_string();
                 s.url = url.to_string();
+                if auth.is_some() {
+                    s.auth = auth;
+                }
                 found = Some(s.clone());
                 break;
             }
@@ -120,6 +200,17 @@ impl CustomRadioStore {
         } else {
             Ok(None)
         }
+    }
+
+    /// The login of the station that streams from `url`, if it has one.
+    pub async fn credentials_for(&self, url: &str) -> Option<StreamAuth> {
+        let url = url.trim();
+        self.load()
+            .await
+            .ok()?
+            .into_iter()
+            .find(|s| s.auth.is_some() && s.url.trim() == url)?
+            .auth
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<CustomRadioStation>> {
@@ -307,6 +398,107 @@ mod tests {
         CustomRadioStore::new(Some(dir.join("stations.json")))
     }
 
+    /// The login parameter as App 17.3 builds it, encrypted with `key`'s public half.
+    fn app_login_param(key: &rsa::PrivateKey, login: &str) -> String {
+        use base64::prelude::*;
+        let mut rng = rand::rng();
+        let inner = BASE64_STANDARD.encode(login);
+        let cipher = key
+            .to_public_key()
+            .encrypt(&mut rng, rsa::Pkcs1v15Encrypt, inner.as_bytes())
+            .unwrap();
+        BASE64_URL_SAFE_NO_PAD.encode(format!("auth={}", BASE64_STANDARD.encode(cipher)))
+    }
+
+    #[test]
+    fn the_apps_login_parameter_decrypts() {
+        let mut rng = rand::rng();
+        let key = rsa::PrivateKey::new(&mut rng, 1024).unwrap();
+        let param = app_login_param(&key, "listener:s3cr:et");
+        let auth = decode_stream_auth(&param, &key).unwrap();
+        assert_eq!(auth.username, "listener");
+        assert_eq!(auth.password, "s3cr:et", "only the first colon splits");
+        assert!(
+            !format!("{auth:?}").contains("s3cr"),
+            "debug output hides it"
+        );
+        // As it arrives after `/?q&`, with whatever follows.
+        assert!(decode_stream_auth(&format!("{param}/noshuffle"), &key).is_ok());
+
+        let other = rsa::PrivateKey::new(&mut rng, 1024).unwrap();
+        assert!(decode_stream_auth(&param, &other).is_err(), "another key");
+        assert!(decode_stream_auth("not base64!", &key).is_err());
+        let no_prefix = {
+            use base64::prelude::*;
+            BASE64_URL_SAFE_NO_PAD.encode("user=x")
+        };
+        assert!(decode_stream_auth(&no_prefix, &key).is_err());
+    }
+
+    #[tokio::test]
+    async fn a_stations_login_is_kept_and_found_by_its_url() {
+        let store = temp_store().await;
+        let login = StreamAuth {
+            username: "listener".into(),
+            password: "secret".into(),
+        };
+        let plain = store
+            .add("Open FM", "http://open.example/live", None)
+            .await
+            .unwrap();
+        let locked = store
+            .add("Club FM", "http://club.example/live", Some(login.clone()))
+            .await
+            .unwrap();
+        assert_eq!(
+            store.credentials_for(" http://club.example/live ").await,
+            Some(login.clone())
+        );
+        assert_eq!(
+            store.credentials_for("http://open.example/live").await,
+            None
+        );
+        assert_eq!(store.credentials_for("http://other.example/").await, None);
+
+        // A change without a login keeps it; a new login replaces it.
+        store
+            .modify(&locked.id, "Club FM 2", "http://club.example/hq", None)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.credentials_for("http://club.example/hq").await,
+            Some(login)
+        );
+        let new_login = StreamAuth {
+            username: "other".into(),
+            password: "pw".into(),
+        };
+        store
+            .modify(
+                &locked.id,
+                "Club FM 2",
+                "http://club.example/hq",
+                Some(new_login.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            store.credentials_for("http://club.example/hq").await,
+            Some(new_login)
+        );
+
+        // A station without a login is stored as before.
+        let raw = fs::read_to_string(&store.path).await.unwrap();
+        let stored: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let open = stored["stations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == plain.id.as_str())
+            .unwrap();
+        assert!(open.get("auth").is_none());
+    }
+
     #[test]
     fn validate_url_rejects_non_http() {
         assert!(validate_stream_url("ftp://x").is_err());
@@ -326,7 +518,7 @@ mod tests {
     async fn set_cover_persists_file_and_metadata() {
         let store = temp_store().await;
         let station = store
-            .add("Test FM", "https://stream.example/live")
+            .add("Test FM", "https://stream.example/live", None)
             .await
             .unwrap();
         let updated = store
@@ -363,7 +555,7 @@ mod tests {
     async fn delete_removes_cover_file() {
         let store = temp_store().await;
         let station = store
-            .add("Test FM", "https://stream.example/live")
+            .add("Test FM", "https://stream.example/live", None)
             .await
             .unwrap();
         store

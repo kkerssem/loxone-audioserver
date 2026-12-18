@@ -219,6 +219,25 @@ struct SessionStart {
 /// startup volume. Gives up (`Ok(None)`) before connecting or loading once `ops` is closed:
 /// the zone was stopped or its session replaced meanwhile. On failure or give-up after
 /// connecting, the listener is stopped and the device disconnected.
+/// The URL a Cast device loads for `stream_url`: our relay when the stream is a custom
+/// station's behind a login (the relay logs in; a Cast device cannot), else the stream.
+async fn cast_stream_url(stream_url: &str) -> String {
+    if crate::radio::stream_credentials(stream_url).await.is_none() {
+        return stream_url.to_string();
+    }
+    match crate::upnp::stream::stream_relay() {
+        Some(base) => crate::upnp::stream::relay_url(
+            base,
+            crate::upnp::stream::RelayProfile::Plain,
+            stream_url,
+        ),
+        None => {
+            warn!("no stream relay for a stream with a login; cast loads it without");
+            stream_url.to_string()
+        }
+    }
+}
+
 async fn start_cast_radio(
     start: &SessionStart,
     ops: &mpsc::UnboundedReceiver<CastOp>,
@@ -239,9 +258,10 @@ async fn start_cast_radio(
         if ops.is_closed() {
             return Ok(false);
         }
+        let stream_url = cast_stream_url(&resolved.stream_url).await;
         cast_load_stream(
             &client,
-            &resolved.stream_url,
+            &stream_url,
             &resolved.title,
             &resolved.content_type,
         )

@@ -108,9 +108,15 @@ pub async fn fetch_target(
     };
     // The relay repackages Ogg FLAC as FLAC, so such a stream is announced as FLAC.
     let ogg_flac = is_ogg_flac_stream(http, stream_url).await;
+    // A stream behind a login plays through the relay, which logs in: the speaker never
+    // sees the password.
+    let login = crate::radio::stream_credentials(stream_url).await.is_some();
     let (relayed, profile) = match policy {
         RelayPolicy::Always(profile) => (true, profile),
-        RelayPolicy::WhenNeeded => (ogg_flac || is_https(stream_url), RelayProfile::Plain),
+        RelayPolicy::WhenNeeded => (
+            login || ogg_flac || is_https(stream_url),
+            RelayProfile::Plain,
+        ),
     };
     if !relayed {
         return (stream_url.to_string(), content_type);
@@ -165,7 +171,8 @@ const STREAM_PROBE_BYTES: usize = 512;
 /// Whether the stream at `url` is Ogg FLAC (Radio Paradise's FLAC stream is), from its first
 /// bytes. Best effort: a stream that cannot be read now is taken as not Ogg FLAC.
 pub async fn is_ogg_flac_stream(http: &reqwest::Client, url: &str) -> bool {
-    let Ok(mut response) = http.get(url).send().await else {
+    let request = crate::radio::with_stream_credentials(http.get(url), url).await;
+    let Ok(mut response) = request.send().await else {
         return false;
     };
     let mut head = Vec::new();

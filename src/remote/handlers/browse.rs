@@ -598,15 +598,12 @@ impl Api {
         use crate::radio::{CustomRadioError, CustomRadioStore};
         let name = params.get("name").context("Missing name")?;
         let rest = params.get("rest").context("Missing url")?;
-        let url = rest.split("/?q&").next().unwrap_or(rest);
+        let (url, auth) = self.stream_url_and_login(rest);
         let name = urlencoding::decode(name)
             .map(|s| s.into_owned())
             .unwrap_or_else(|_| name.to_string());
-        let url = urlencoding::decode(url)
-            .map(|s| s.into_owned())
-            .unwrap_or_else(|_| url.to_string());
         let store = CustomRadioStore::new(None);
-        let payload = match store.add(&name, &url).await {
+        let payload = match store.add(&name, &url, auth).await {
             Ok(station) => json!({
                 "action": "add",
                 "id": station.id,
@@ -627,6 +624,24 @@ impl Api {
         };
         let _ = self.events.send(IoEvent::CustomUrlChanged);
         build_wire_result_response("radios_result", payload, Some(command), &[])
+    }
+
+    /// The stream URL of a `radios/add|modify` command's rest (`{url}[/?q&{login}]`), and the
+    /// login after it, decrypted with our key. A login that does not decrypt is dropped.
+    fn stream_url_and_login(&self, rest: &str) -> (String, Option<crate::radio::StreamAuth>) {
+        let (url, login) = match rest.split_once("/?q&") {
+            Some((url, login)) => (url, Some(login)),
+            None => (rest, None),
+        };
+        let url = urlencoding::decode(url)
+            .map(|s| s.into_owned())
+            .unwrap_or_else(|_| url.to_string());
+        let auth = login.and_then(|login| {
+            crate::radio::decode_stream_auth(login, &self.app_config.key_pair.0)
+                .inspect_err(|e| warn!(error = %e, "custom radio login dropped"))
+                .ok()
+        });
+        (url, auth)
     }
 
     pub(in crate::remote) async fn radio_del(
@@ -656,15 +671,12 @@ impl Api {
         let id = params.get("id").context("Missing id")?;
         let name = params.get("name").context("Missing name")?;
         let rest = params.get("rest").context("Missing url")?;
-        let url = rest.split("/?q&").next().unwrap_or(rest);
+        let (url, auth) = self.stream_url_and_login(rest);
         let name = urlencoding::decode(name)
             .map(|s| s.into_owned())
             .unwrap_or_else(|_| name.to_string());
-        let url = urlencoding::decode(url)
-            .map(|s| s.into_owned())
-            .unwrap_or_else(|_| url.to_string());
         let store = CustomRadioStore::new(None);
-        let payload = match store.modify(id, &name, &url).await {
+        let payload = match store.modify(id, &name, &url, auth).await {
             Ok(Some(station)) => json!({
                 "action": "modify",
                 "id": station.id,
