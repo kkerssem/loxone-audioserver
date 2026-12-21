@@ -1,8 +1,9 @@
 //! Secure auth and getkey handlers (7091 Web UI bootstrap).
 //!
-//! Port **7091** `secure/authenticate` always lets the App in. The login it carries is decrypted
-//! and checked with the Miniserver in the background, and the outcome is only logged
-//! ([`app_login`](super::super::app_login)): not yet an authorization boundary. Pairing on port
+//! Port **7091** `secure/authenticate` decrypts the App's login and checks it with the Miniserver
+//! before answering ([`app_login`](super::super::app_login)): an unreadable login or a token the
+//! Miniserver refuses is answered `authentication failed`, which makes the App close the
+//! connection. When the Miniserver is unknown or unreachable the App is let in. Pairing on port
 //! **7095** is in [`secure_session.rs`](../../miniserver/secure_session.rs).
 //! See [web-ui-protocol.md](../../../docs/web-ui-protocol.md#secureauthenticateusertupleciphertext).
 use base64::prelude::*;
@@ -19,33 +20,31 @@ use super::super::Api;
 use tracing::debug;
 
 impl Api {
-    pub(in crate::remote) fn authenticate(
+    pub(in crate::remote) async fn authenticate(
         &self,
         command: &str,
-        params: &Params,
+        params: &Params<'_, '_>,
     ) -> anyhow::Result<String> {
         let user = params.get("user").context("Missing parameter user")?;
         let tuple = params.get("tuple").context("Missing parameter tuple")?;
         let ciphertext = params
             .get("ciphertext")
             .context("Missing parameter ciphertext")?;
-        // Checked in the background and only logged: the App is let in either way.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(super::super::app_login::check_and_log(
-                user.to_string(),
-                tuple.to_string(),
-                ciphertext.to_string(),
-                self.session_token.clone(),
-                std::sync::Arc::clone(&self.app_config.key_pair),
-                miniserver::miniserver_host(),
-            ));
-        }
-        build_wire_result_response(
-            "authenticate_result",
-            json!("authentication successful"),
-            Some(command),
-            &[],
+        let allowed = super::super::app_login::check_login(
+            user.to_string(),
+            tuple.to_string(),
+            ciphertext.to_string(),
+            self.session_token.clone(),
+            std::sync::Arc::clone(&self.app_config.key_pair),
+            miniserver::miniserver_host(),
         )
+        .await;
+        let result = if allowed {
+            "authentication successful"
+        } else {
+            "authentication failed"
+        };
+        build_wire_result_response("authenticate_result", json!(result), Some(command), &[])
     }
 
     pub(in crate::remote) fn authenticate_false(

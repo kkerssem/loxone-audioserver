@@ -131,54 +131,66 @@ pub(crate) async fn check_with_miniserver(
 }
 
 /// Decrypts the login and checks it with the Miniserver at `miniserver` (its IP, from
-/// `audio/cfg/miniserverip`), logging the outcome. Never refuses the App.
-pub(crate) async fn check_and_log(
+/// `audio/cfg/miniserverip`), logging the outcome. Returns whether to let the App in: not when
+/// the login cannot be read or the Miniserver refuses the token. When the Miniserver's address
+/// is not known yet or it does not answer, the App is let in, so an unreachable Miniserver does
+/// not lock anyone out of the music.
+pub(crate) async fn check_login(
     user: String,
     tuple: String,
     ciphertext: String,
     session_token: String,
     key: std::sync::Arc<(rsa::PrivateKey, rsa::PublicKey)>,
     miniserver: Option<String>,
-) {
+) -> bool {
     let login = match decrypt_login(&user, &tuple, &ciphertext, &session_token, &key.0) {
         Ok(login) => login,
         Err(e) => {
             warn!(port = 7091, api = "remote", %user, error = %e, "app login could not be read");
-            return;
+            return false;
         }
     };
     let Some(miniserver) = miniserver else {
         info!(port = 7091, api = "remote", user = %login.user, "app login not checked: miniserver address not known yet");
-        return;
+        return true;
     };
     let client = crate::net_util::http_client(MINISERVER_TIMEOUT);
     match check_with_miniserver(&client, &format!("http://{miniserver}"), &login).await {
         Ok(TokenCheck::Valid {
             valid_until,
             rights,
-        }) => info!(
-            port = 7091,
-            api = "remote",
-            user = %login.user,
-            valid_until,
-            rights,
-            "app login valid on the miniserver"
-        ),
-        Ok(TokenCheck::Refused { code }) => warn!(
-            port = 7091,
-            api = "remote",
-            user = %login.user,
-            code,
-            "app login refused by the miniserver"
-        ),
-        Err(e) => warn!(
-            port = 7091,
-            api = "remote",
-            user = %login.user,
-            %miniserver,
-            error = %e,
-            "app login not checked: miniserver unreachable"
-        ),
+        }) => {
+            info!(
+                port = 7091,
+                api = "remote",
+                user = %login.user,
+                valid_until,
+                rights,
+                "app login valid on the miniserver"
+            );
+            true
+        }
+        Ok(TokenCheck::Refused { code }) => {
+            warn!(
+                port = 7091,
+                api = "remote",
+                user = %login.user,
+                code,
+                "app login refused by the miniserver"
+            );
+            false
+        }
+        Err(e) => {
+            warn!(
+                port = 7091,
+                api = "remote",
+                user = %login.user,
+                %miniserver,
+                error = %e,
+                "app login not checked: miniserver unreachable"
+            );
+            true
+        }
     }
 }
 
@@ -434,33 +446,34 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn check_and_log_runs_every_outcome() {
+    async fn only_a_refused_or_unreadable_login_is_kept_out() {
         let (private, public) = keys();
         let key = Arc::new((private, public.clone()));
         let (tuple, cipher) = app_params(&public, "s", "tok");
         let (base, seen) = fake_miniserver("anna", "tok", "SHA1").await;
         let host = base.trim_start_matches("http://").to_string();
-        check_and_log(
-            "anna".into(),
-            tuple.clone(),
-            cipher.clone(),
-            "s".into(),
-            Arc::clone(&key),
-            Some(host),
-        )
-        .await;
+        let check = |user: &str, session: &str, miniserver: Option<String>| {
+            check_login(
+                user.into(),
+                tuple.clone(),
+                cipher.clone(),
+                session.into(),
+                Arc::clone(&key),
+                miniserver,
+            )
+        };
+        assert!(check("anna", "s", Some(host.clone())).await, "valid token");
         assert_eq!(seen.lock().unwrap().len(), 1, "checked with the miniserver");
-        // Unreadable, or no Miniserver known yet: nothing is asked.
-        check_and_log(
-            "anna".into(),
-            tuple.clone(),
-            cipher.clone(),
-            "other".into(),
-            Arc::clone(&key),
-            Some(base.clone()),
-        )
-        .await;
-        check_and_log("anna".into(), tuple, cipher, "s".into(), key, None).await;
-        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(!check("bob", "s", Some(host)).await, "another user's token");
+        assert!(
+            !check("anna", "other", Some(base.clone())).await,
+            "made for another connection"
+        );
+        assert!(check("anna", "s", None).await, "miniserver not known yet");
+        let unreachable = "127.0.0.1:1".to_string();
+        assert!(
+            check("anna", "s", Some(unreachable)).await,
+            "miniserver down"
+        );
     }
 }
