@@ -882,6 +882,16 @@ mod tests {
         serde_json::from_str(&raw).expect("fixture json")
     }
 
+    /// The Miniserver drops 7095 when the `secure/init` reply's token is not the greeting's,
+    /// and the reply is fixed, so the greeting must use the token inside it.
+    #[test]
+    fn the_init_reply_carries_the_greeting_token() {
+        let payload = LEGACY_JWT.split('.').nth(1).unwrap();
+        let claims: serde_json::Value =
+            serde_json::from_slice(&BASE64_URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+        assert_eq!(claims["session_token"], DEFAULT_REMOTE_SESSION_TOKEN);
+    }
+
     fn fixture_state_with_hello(fixture: &serde_json::Value) -> SecureSessionState {
         SecureSessionState {
             expected_session_token: fixture["greeting_session_token"]

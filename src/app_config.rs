@@ -13,7 +13,9 @@ use tracing::info;
 pub const DEFAULT_FIRMWARE: &str = "17.1.05.05";
 pub const DEFAULT_API_VERSION: &str = "1.6";
 /// The fixed session token the reference emulator greets with, as in the captured fixtures.
-#[cfg(test)]
+/// The Miniserver on 7095 is still greeted with it: our `secure/init` reply is a fixed JWT
+/// (`LEGACY_JWT`) that carries this token, and the Miniserver drops the connection when it
+/// does not match the greeting.
 pub const DEFAULT_REMOTE_SESSION_TOKEN: &str =
     "8WahwAfULwEQce9Yu0qIE9L7QMkXFHbi0M9ch9vKcgYArPPojXHpSiNcq0fT3lqL";
 pub const PRIVATE_KEY_FILE: &str = "private.pem";
@@ -32,9 +34,9 @@ pub(crate) fn private_key_path() -> PathBuf {
     PathBuf::from(PRIVATE_KEY_FILE)
 }
 
-/// A fresh `Session-Token` for one connection's greeting (64 letters and digits, like the
-/// reference's fixed one). The Miniserver sends it back in `secure/init`, the App in
-/// `secure/authenticate`, so a reply made for another connection does not match.
+/// A fresh `Session-Token` for one 7091 connection's greeting (64 letters and digits, like the
+/// reference's fixed one). The App sends it back in `secure/authenticate`, so a login made for
+/// another connection does not match. 7095 keeps [`DEFAULT_REMOTE_SESSION_TOKEN`].
 pub fn new_session_token() -> String {
     use rand::distr::{Alphanumeric, SampleString};
     Alphanumeric.sample_string(&mut rand::rng(), 64)

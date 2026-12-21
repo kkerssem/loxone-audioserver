@@ -50,7 +50,7 @@ Example from trace:
 MINISERVER V LWSS V 17.1.05.05 8E09F7D5ADDB | ~API:1.6~ | Session-Token: 8WahwAfU...
 ```
 
-Implemented in `handle_socket`; the session token is a fresh 64-character one per connection ([`new_session_token`](../src/app_config.rs)), on 7091 too. The reference [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/config/loxone.ts) greets with a fixed one (`8WahwAfU…`, as in the captures). The Miniserver later sends this value back inside the `secure/init` JWT as `session_token`, which must match its own connection's.
+Implemented in `handle_socket`. The session token is the fixed one the reference [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/config/loxone.ts) greets with (`8WahwAfU…`, as in the captures), not a fresh one per connection as on 7091: the Miniserver sends it back inside the `secure/init` JWT as `session_token`, and our reply is the fixed `LEGACY_JWT`, which carries this token. With any other greeting token the Miniserver drops the connection right after `secure/init` (seen on hardware). A fresh token would need a freshly signed reply the Miniserver accepts.
 
 ### Client roles and dual paths
 
