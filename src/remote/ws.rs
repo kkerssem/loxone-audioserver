@@ -12,7 +12,6 @@ use axum::{
     routing::{any, get, put},
     Router,
 };
-use rand::distr::{Alphanumeric, SampleString};
 use reqwest::Client;
 use serde_json::json;
 use tokio::sync::broadcast::error::RecvError;
@@ -645,12 +644,10 @@ impl Drop for AbortOnDrop {
 }
 
 async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
-    let session_token = Alphanumeric.sample_string(&mut rand::rng(), 64);
+    let session_token = crate::app_config::new_session_token();
     let msg = Message::from(format!(
         "LWSS V {} | ~API:{}~ | Session-Token: {}",
-        app_state.app_config.version,
-        app_state.app_config.api_version,
-        app_state.app_config.remote_session_token,
+        app_state.app_config.version, app_state.app_config.api_version, session_token,
     ));
     info!(
         port = 7091,
@@ -683,6 +680,7 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
         app_state.from_api,
         app_state.from_roon.clone(),
         async_outbound,
+        session_token.clone(),
     );
     let mut receiver = app_state.from_roon.subscribe();
     let mut inbound_log_count: u32 = 0;

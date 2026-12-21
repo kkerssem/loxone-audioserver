@@ -58,6 +58,18 @@ pub struct HardwareState {
 
 /// Service start time for `hw_event` uptime (event 2105), matching lox-audioserver `heartbeatStart`.
 static HEARTBEAT_START: OnceLock<Instant> = OnceLock::new();
+static MINISERVER_HOST: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// The Miniserver's IP from its last `audio/cfg/miniserverip`, which it sends on connecting.
+pub(crate) fn miniserver_host() -> Option<String> {
+    MINISERVER_HOST.read().ok()?.clone()
+}
+
+/// The Miniserver's own address: the first part of `miniserverip/{ip}/{mask}/{gateway}/…`.
+fn miniserver_host_from(rest: &str) -> Option<String> {
+    let ip = rest.split('/').next()?.trim();
+    ip.parse::<std::net::IpAddr>().ok().map(|ip| ip.to_string())
+}
 
 /// Call once when the daemon starts.
 pub fn init_heartbeat() {
@@ -314,7 +326,12 @@ impl Api {
         )
     }
 
-    fn miniserver_ip(&self, command: &str) -> anyhow::Result<String> {
+    fn miniserver_ip(&self, command: &str, params: &Params) -> anyhow::Result<String> {
+        if let Some(host) = params.get("rest").and_then(miniserver_host_from) {
+            if let Ok(mut known) = MINISERVER_HOST.write() {
+                *known = Some(host);
+            }
+        }
         build_wire_result_response("miniserverip_result", json!(true), Some(command), &[])
     }
 
@@ -455,7 +472,7 @@ impl Api {
             Command::GetRoomFavs => self.get_room_favs(command),
             Command::GroupOpts => self.group_opts(command, &matched.params),
             Command::Identify => self.identify(command),
-            Command::MiniserverIp => self.miniserver_ip(command),
+            Command::MiniserverIp => self.miniserver_ip(command, &matched.params),
             Command::MiniserverTime => self.miniserver_time(command, &matched.params),
             Command::MiniserverVersion => self.miniserver_version(command, &matched.params),
             Command::PresenceMode => self.presence_mode(command, &matched.params),
@@ -636,6 +653,16 @@ impl Api {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_miniservers_own_address_is_its_first_part() {
+        assert_eq!(
+            miniserver_host_from("192.168.60.12/255.255.255.0/192.168.60.1/192.168.60.1,195.121.1.66/192.168.50.204/dhcp").as_deref(),
+            Some("192.168.60.12")
+        );
+        assert_eq!(miniserver_host_from("not-an-ip/x"), None);
+        assert_eq!(miniserver_host_from(""), None);
+    }
 
     #[test]
     fn miniservertime_uses_dynamic_result_key() {

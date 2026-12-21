@@ -13,6 +13,7 @@ use serde_json::json;
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tracing::debug;
 
+mod app_login;
 mod handlers;
 mod router;
 mod ws;
@@ -32,7 +33,8 @@ pub(super) struct Api {
     pub(super) sender: mpsc::Sender<IoCommand>,
     pub(super) events: broadcast::Sender<IoEvent>,
     pub(super) async_outbound: mpsc::UnboundedSender<Message>,
-    // user: Option<String>,
+    /// This connection's greeting `Session-Token`, which `secure/authenticate` must carry.
+    pub(super) session_token: String,
 }
 
 #[derive(Clone)]
@@ -489,8 +491,10 @@ impl Api {
         sender: mpsc::Sender<IoCommand>,
         events: broadcast::Sender<IoEvent>,
         async_outbound: mpsc::UnboundedSender<Message>,
+        session_token: String,
     ) -> Self {
         Self {
+            session_token,
             app_config,
             async_outbound,
             events,
@@ -805,7 +809,7 @@ mod tests {
         let (events, _) = tokio::sync::broadcast::channel(8);
         let (outbound, _) = tokio::sync::mpsc::unbounded_channel();
         (
-            super::Api::new(app_config, sender, events, outbound),
+            super::Api::new(app_config, sender, events, outbound, "test-session".into()),
             receiver,
         )
     }
@@ -831,7 +835,7 @@ mod tests {
         let (sender, mut rx) = tokio::sync::mpsc::channel(8);
         let (events, _) = tokio::sync::broadcast::channel(8);
         let (outbound, mut out_rx) = tokio::sync::mpsc::unbounded_channel();
-        let api = super::Api::new(app_config, sender, events, outbound);
+        let api = super::Api::new(app_config, sender, events, outbound, "test-session".into());
 
         // As the App sends it: every provider from `describe`, joined by `|`.
         let v = send(

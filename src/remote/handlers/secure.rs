@@ -1,12 +1,10 @@
 //! Secure auth and getkey handlers (7091 Web UI bootstrap).
 //!
-//! Port **7091** `secure/authenticate` satisfies the Loxone App login handshake only — it is an
-//! **intentional stub** and is not an authorization boundary. Real pairing, JWT validation, and
-//! RSA session-key exchange live on port **7095** in [`secure_session.rs`](../../miniserver/secure_session.rs).
+//! Port **7091** `secure/authenticate` always lets the App in. The login it carries is decrypted
+//! and checked with the Miniserver in the background, and the outcome is only logged
+//! ([`app_login`](super::super::app_login)): not yet an authorization boundary. Pairing on port
+//! **7095** is in [`secure_session.rs`](../../miniserver/secure_session.rs).
 //! See [web-ui-protocol.md](../../../docs/web-ui-protocol.md#secureauthenticateusertupleciphertext).
-//!
-//! **Future work** (not implemented): decrypt RSA tuple, AES-CBC ciphertext, validate
-//! `session_token`, Miniserver `jdev/sys/checktoken/{token}/{user}`, persist authenticated user.
 use base64::prelude::*;
 use matchit::Params;
 use rsa::pkcs8::{EncodePublicKey, LineEnding};
@@ -26,12 +24,22 @@ impl Api {
         command: &str,
         params: &Params,
     ) -> anyhow::Result<String> {
-        let _user = params.get("user").context("Missing parameter user")?;
-        let _tuple = params.get("tuple").context("Missing parameter tuple")?;
-        let _ciphertext = params
+        let user = params.get("user").context("Missing parameter user")?;
+        let tuple = params.get("tuple").context("Missing parameter tuple")?;
+        let ciphertext = params
             .get("ciphertext")
             .context("Missing parameter ciphertext")?;
-        // Intentional stub — see module docs and docs/web-ui-protocol.md § secure/authenticate.
+        // Checked in the background and only logged: the App is let in either way.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            runtime.spawn(super::super::app_login::check_and_log(
+                user.to_string(),
+                tuple.to_string(),
+                ciphertext.to_string(),
+                self.session_token.clone(),
+                std::sync::Arc::clone(&self.app_config.key_pair),
+                miniserver::miniserver_host(),
+            ));
+        }
         build_wire_result_response(
             "authenticate_result",
             json!("authentication successful"),
