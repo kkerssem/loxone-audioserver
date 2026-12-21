@@ -198,7 +198,7 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
         serial = %app_state.app_config.serial,
         "miniserver websocket connected"
     );
-    let session_token = app_state.app_config.remote_session_token.clone();
+    let session_token = crate::app_config::new_session_token();
     let msg = Message::from(format!(
         "MINISERVER V LWSS V {} {} | ~API:{}~ | Session-Token: {}",
         app_state.app_config.version,

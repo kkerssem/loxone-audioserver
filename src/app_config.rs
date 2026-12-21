@@ -12,7 +12,8 @@ use tracing::info;
 
 pub const DEFAULT_FIRMWARE: &str = "17.1.05.05";
 pub const DEFAULT_API_VERSION: &str = "1.6";
-/// Stable remote (7091) session token; matches lox-audioserver default.
+/// The fixed session token the reference emulator greets with, as in the captured fixtures.
+#[cfg(test)]
 pub const DEFAULT_REMOTE_SESSION_TOKEN: &str =
     "8WahwAfULwEQce9Yu0qIE9L7QMkXFHbi0M9ch9vKcgYArPPojXHpSiNcq0fT3lqL";
 pub const PRIVATE_KEY_FILE: &str = "private.pem";
@@ -31,6 +32,14 @@ pub(crate) fn private_key_path() -> PathBuf {
     PathBuf::from(PRIVATE_KEY_FILE)
 }
 
+/// A fresh `Session-Token` for one connection's greeting (64 letters and digits, like the
+/// reference's fixed one). The Miniserver sends it back in `secure/init`, the App in
+/// `secure/authenticate`, so a reply made for another connection does not match.
+pub fn new_session_token() -> String {
+    use rand::distr::{Alphanumeric, SampleString};
+    Alphanumeric.sample_string(&mut rand::rng(), 64)
+}
+
 #[derive(Clone)]
 pub struct AppConfig {
     pub api_version: String,
@@ -43,8 +52,6 @@ pub struct AppConfig {
     pub public_host: String,
     /// Returned in `audio/cfg/ready` — stable for process lifetime.
     pub session_id: i64,
-    /// First-line LWSS greeting on port 7091.
-    pub remote_session_token: String,
 }
 
 impl AppConfig {
@@ -69,7 +76,6 @@ impl AppConfig {
             hostname,
             public_host,
             session_id,
-            remote_session_token: DEFAULT_REMOTE_SESSION_TOKEN.to_string(),
         })
     }
 
@@ -211,7 +217,6 @@ mod tests {
             let cfg = AppConfig::new("abc123".into(), None, None, None).unwrap();
             assert_eq!(cfg.version, DEFAULT_FIRMWARE);
             assert_eq!(cfg.api_version, DEFAULT_API_VERSION);
-            assert_eq!(cfg.remote_session_token, DEFAULT_REMOTE_SESSION_TOKEN);
         });
     }
 }

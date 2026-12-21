@@ -152,7 +152,7 @@ sequenceDiagram
 | `private.pem` | Secure pairing key for 7095 (via [`app_config`](../src/app_config.rs)); also keys the relay URL signatures |
 | `voice-uploads/` | Voice messages recorded in the App, kept for an hour |
 
-**Authentication model:** none on either port; the LAN is the trust boundary. **7095** answers the Miniserver's `secure/hello` / `secure/init` pairing handshake ([`secure_session.rs`](../src/miniserver/secure_session.rs)) but authenticates nothing ([miniserver-protocol.md § Trust model](miniserver-protocol.md#trust-model)); **7091** `secure/authenticate` is an intentional bootstrap stub in [`handlers/secure.rs`](../src/remote/handlers/secure.rs).
+**Authentication model:** none on either port; the LAN is the trust boundary. **7095** answers the Miniserver's `secure/hello` / `secure/init` pairing handshake ([`secure_session.rs`](../src/miniserver/secure_session.rs)) but authenticates nothing ([miniserver-protocol.md § Trust model](miniserver-protocol.md#trust-model)); **7091** `secure/authenticate` always lets the App in; the login it carries is checked with the Miniserver and the outcome only logged ([`app_login.rs`](../src/remote/app_login.rs)). Each connection is greeted with its own random `Session-Token`.
 
 ## Observability
 

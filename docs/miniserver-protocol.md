@@ -50,7 +50,7 @@ Example from trace:
 MINISERVER V LWSS V 17.1.05.05 8E09F7D5ADDB | ~API:1.6~ | Session-Token: 8WahwAfU...
 ```
 
-Implemented in `handle_socket`; session token comes from [`AppConfig::remote_session_token`](../src/app_config.rs) (default [`DEFAULT_REMOTE_SESSION_TOKEN`](../src/app_config.rs) — same constant as [lox-audioserver `DEFAULT_SESSION`](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/config/loxone.ts)). The Miniserver later sends this value back inside the `secure/init` JWT as `session_token`.
+Implemented in `handle_socket`; the session token is a fresh 64-character one per connection ([`new_session_token`](../src/app_config.rs)), on 7091 too. The reference [lox-audioserver](https://github.com/lox-audioserver/lox-audioserver/blob/dev/src/config/loxone.ts) greets with a fixed one (`8WahwAfU…`, as in the captures). The Miniserver later sends this value back inside the `secure/init` JWT as `session_token`, which must match its own connection's.
 
 ### Client roles and dual paths
 
@@ -195,7 +195,7 @@ The Miniserver accepts the canned success JWT (expired 2022 timestamps) in 2026 
 
 ### Trust model
 
-**7095 authenticates nothing; the LAN is the trust boundary** (as on 7091, whose `secure/authenticate` is a stub too). The pairing handshake above is answered only so Loxone Config can pair:
+**7095 authenticates nothing; the LAN is the trust boundary** (as on 7091, whose `secure/authenticate` checks the App's login with the Miniserver but only logs the outcome). The pairing handshake above is answered only so Loxone Config can pair:
 
 - `secure/init` always replies with `LEGACY_JWT`, whatever the request JWT says. Its claims are read without a signature check and only feed the diagnostic `session_keys` probe.
 - No 7095 command (`setconfig`, volumes, transport, …) depends on a secure session, so any LAN client that reaches 7095 can act as the Miniserver.

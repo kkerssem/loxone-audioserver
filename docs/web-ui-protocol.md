@@ -80,6 +80,8 @@ No `MINISERVER` prefix or serial segment (unlike 7095). Example from trace:
 LWSS V 17.1.05.05 | ~API:1.6~ | Session-Token: 8WahwAfU...
 ```
 
+The token in the trace is the reference emulator's fixed one. We greet each connection with a fresh random 64-character token, which the App sends back in [`secure/authenticate`](#secureauthenticateusertupleciphertext).
+
 **Note:** Trace line 1 may glue greeting + first `audio_event` JSON; treat as export artifact.
 
 ### Result naming
@@ -193,24 +195,23 @@ Envelope: `{ "audio_event": [ PlayerState, … ] }`. Uses [`connected_idle_state
 | | |
 |--|--|
 | **Purpose** | Decrypt Miniserver user token with audioserver private key |
-| **Request** | `tuple` = URI-encoded encrypted `{key}:{iv}:{session_token}`; `ciphertext` = AES-CBC user token |
+| **Request** | `user` = the App's Miniserver user; `tuple` = URI-encoded base64 of RSA (PKCS#1 v1.5, our `getkey/full` key) over `{aes key hex}:{aes iv hex}:{Session-Token}`; `ciphertext` = URI-encoded base64 of AES-CBC (PKCS#7) over the user's **Miniserver token** |
 | **Response** | `authenticate_result` |
 
 | Field | Type | Trace / code |
 |-------|------|----------------|
-| `authenticate_result` | string **or** array | Trace: `"authentication successful"`; `authenticate_false` returns `[]` |
+| `authenticate_result` | string **or** array | Trace: `"authentication successful"`; `authenticate_false` returns `[]`. Anything else makes the App close the socket with an auth error |
+
+Read from App 17.3.3 (`_authenticate` in `AppHub.js`): the token is `ActiveMSComponent.getCurrentCredentials().token`, the AES key a random 256-bit one, and the session token the one from this connection's greeting.
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | **Intentional stub** — always `"authentication successful"`; params are parsed but not decrypted |
-| **Security model** | **7091 bootstrap handshake only** — not an authorization boundary. Real pairing and crypto are on **7095** via [`secure_session.rs`](../src/miniserver/secure_session.rs) (`secure/hello`, `secure/init`). See [miniserver-protocol.md](miniserver-protocol.md). |
-| **Reference** | Stock `secureHandlers.authenticate` — full RSA/AES decrypt + Miniserver `checktoken` (not implemented here) |
-| **Code** | [`handlers/secure.rs`](../src/remote/handlers/secure.rs) |
-| **UI scripts** | **Inferred** — sent after `getkey/full` when `MediaEnum.Features.NEW_LOGIN_HANDLING` |
+| **Current** | Always answers `"authentication successful"`. In the background ([`app_login.rs`](../src/remote/app_login.rs)) it decrypts the login, checks the session token is this connection's, and asks the Miniserver (its IP from `audio/cfg/miniserverip`, over plain HTTP) whether the token is that user's, as the App checks a token itself: `jdev/sys/getkey2/{user}` for the hash algorithm (SHA1 unless it says SHA256), then twice `jdev/sys/getkey` for a one-time key, and `jdev/sys/checktoken/{hmac}/{user}?autht={hmac}&user={user}` with `hmac = HMAC(token, key)`. Logged: `app login valid on the miniserver` (with `valid_until`, `rights`), `app login refused by the miniserver` (with `code`), `app login could not be read`, or `app login not checked: …` |
+| **Not yet** | Refusing a login that fails. That would lock the App out of music whenever the Miniserver is down, so it waits until the check is seen working on real hardware |
+| **Reference** | lox-audioserver `secureHandlers.authenticate` is a stub too (always `"authentication successful"`, `dev` branch 2026-12) |
+| **Code** | [`handlers/secure.rs`](../src/remote/handlers/secure.rs), [`app_login.rs`](../src/remote/app_login.rs) |
 
 Variant: `secure/authenticate/{user}/false/{signature}` → `authenticate_result: []` (logout stub).
-
-**Future work** (if product requires real 7091 auth): decrypt tuple with audioserver private key, AES-CBC ciphertext, validate `session_token`, call Miniserver `jdev/sys/checktoken/{token}/{user}`.
 
 ---
 
