@@ -77,7 +77,7 @@ From `command-audit.log` (119 commands, Loxone mobile + desktop, `LOXONE_AUDIT=1
 
 | Not seen on 7095 in this capture | Typical port |
 |----------------------------------|--------------|
-| Bootstrap (`getkey`, `authenticate`, `getservices`) | **7091** — `authenticate` is a UI handshake stub only; do not treat as authorization (real pairing is 7095 `secure/hello` + `secure/init`) |
+| Bootstrap (`getkey`, `authenticate`, `getservices`) | **7091** — `authenticate` checks the App's Miniserver token with the Miniserver and refuses a refused one; let in when the Miniserver is unreachable ([web-ui-protocol.md](web-ui-protocol.md#secureauthenticateusertupleciphertext)) |
 | Browse (`getservicefolder`, `globalsearch`, `recent`) | **7091** |
 | Vol +/−, repeat, seek, `getqueue` | **7091** (primary in audit) |
 | `status` | *not exercised* |
@@ -195,7 +195,7 @@ The Miniserver accepts the canned success JWT (expired 2022 timestamps) in 2026 
 
 ### Trust model
 
-**7095 authenticates nothing; the LAN is the trust boundary** (as on 7091, whose `secure/authenticate` checks the App's login with the Miniserver but only logs the outcome). The pairing handshake above is answered only so Loxone Config can pair:
+**7095 authenticates nothing; the LAN is the trust boundary** (as on 7091, whose `secure/authenticate` checks the App's login with the Miniserver, but lets it in when the Miniserver is unreachable). The pairing handshake above is answered only so Loxone Config can pair:
 
 - `secure/init` always replies with `LEGACY_JWT`, whatever the request JWT says. Its claims are read without a signature check and only feed the diagnostic `session_keys` probe.
 - No 7095 command (`setconfig`, volumes, transport, …) depends on a secure session, so any LAN client that reaches 7095 can act as the Miniserver.

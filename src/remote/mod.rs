@@ -513,7 +513,7 @@ impl Api {
             }
         };
         let reply = match matched.value {
-            Command::Authenticate => self.authenticate(command, &matched.params),
+            Command::Authenticate => self.authenticate(command, &matched.params).await,
             Command::AuthenticateFalse => self.authenticate_false(command, &matched.params),
             Command::Diagnosis => self.diagnosis(command).await,
             Command::LibraryPlay => self.library_play(command, &matched.params).await,
@@ -820,6 +820,17 @@ mod tests {
             axum::extract::ws::Message::Text(text) => serde_json::from_str(text.as_str()).unwrap(),
             other => panic!("unexpected reply {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn a_login_that_cannot_be_read_is_turned_away() {
+        let (api, _rx) = api();
+        let v = send(
+            &api,
+            "secure/authenticate/admin/bm90LXJzYQ%3D%3D/bm90LWFlcw%3D%3D",
+        )
+        .await;
+        assert_eq!(v["authenticate_result"], "authentication failed");
     }
 
     fn played(command: Option<super::IoCommand>) -> (usize, String) {
