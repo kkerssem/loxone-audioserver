@@ -1207,6 +1207,7 @@ dependencies = [
  "sha2",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "tower-http 0.7.1",
  "tracing",
  "tracing-subscriber",

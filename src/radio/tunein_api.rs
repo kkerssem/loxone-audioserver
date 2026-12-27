@@ -316,11 +316,23 @@ pub fn is_direct_progressive_link(link: &StreamLink) -> bool {
         || link.is_direct
 }
 
-/// Prefer direct MP3/AAC over HLS; within a bucket pick highest reliability.
+/// A stream this much less reliable (TuneIn's measure, 0 to 100) than the station's most reliable
+/// one is not worth its bitrate.
+const RELIABILITY_MARGIN: u32 = 25;
+
+/// Bitrate for comparing streams, doubled to stay whole: AAC (and HLS, which carries it) sounds
+/// like an MP3 of about one and a half times its bitrate.
+fn stream_quality(link: &StreamLink) -> u32 {
+    let aac = is_hls_link(link)
+        || link.media_type.to_ascii_lowercase().contains("aac")
+        || link.url.to_ascii_lowercase().contains(".aac");
+    link.bitrate.saturating_mul(if aac { 3 } else { 2 })
+}
+
+/// Prefer direct MP3/AAC over HLS; within a bucket the best sounding stream among those about as
+/// reliable as the most reliable one. TuneIn lists them in no order of quality: NPO Radio 2 has
+/// 63 kbps AAC next to 192 kbps MP3. Equal quality: the more reliable, then the first listed.
 pub fn pick_stream_link(links: &[StreamLink]) -> Option<&StreamLink> {
-    if links.is_empty() {
-        return None;
-    }
     let direct: Vec<&StreamLink> = links
         .iter()
         .filter(|l| is_direct_progressive_link(l))
@@ -330,10 +342,12 @@ pub fn pick_stream_link(links: &[StreamLink]) -> Option<&StreamLink> {
     } else {
         direct
     };
-    pool.iter()
-        .max_by_key(|l| l.reliability)
-        .copied()
-        .or_else(|| links.first())
+    let most_reliable = pool.iter().map(|l| l.reliability).max()?;
+    pool.into_iter()
+        .filter(|l| l.reliability.saturating_add(RELIABILITY_MARGIN) >= most_reliable)
+        // `max_by_key` keeps the last of equals, so go backwards to keep the first.
+        .rev()
+        .max_by_key(|l| (stream_quality(l), l.reliability))
 }
 
 pub fn content_type_for_url(url: &str) -> String {
@@ -388,6 +402,52 @@ mod tests {
         assert!(is_direct_progressive_link(picked));
         assert!(!is_hls_link(picked));
         assert_eq!(picked.reliability, 90);
+    }
+
+    fn stream(media_type: &str, bitrate: u32, reliability: u32, url: &str) -> StreamLink {
+        StreamLink {
+            bitrate,
+            element: "audio".into(),
+            is_direct: true,
+            is_hls_advanced: "false".into(),
+            media_type: media_type.into(),
+            reliability,
+            url: url.into(),
+        }
+    }
+
+    fn picked(links: &[StreamLink]) -> &str {
+        &pick_stream_link(links).expect("pick").url
+    }
+
+    #[test]
+    fn pick_stream_takes_the_best_sounding_reliable_one() {
+        // NPO Radio 2: the low AAC is listed first and is a little more reliable.
+        let npo = [
+            stream("aac", 63, 99, "aac63"),
+            stream("mp3", 192, 95, "http://npo/192.mp3"),
+        ];
+        assert_eq!(picked(&npo), "http://npo/192.mp3");
+        // AAC counts one and a half times.
+        let aac = [
+            stream("audio/mpeg", 128, 90, "mp3-128"),
+            stream("audio/aac", 96, 90, "aac-96"),
+        ];
+        assert_eq!(picked(&aac), "aac-96");
+        // An unreliable stream does not win on bitrate.
+        let shaky = [
+            stream("audio/mpeg", 320, 40, "shaky"),
+            stream("audio/mpeg", 128, 95, "solid"),
+        ];
+        assert_eq!(picked(&shaky), "solid");
+        // Equal streams: the more reliable, then the first listed.
+        let equal = [
+            stream("audio/mpeg", 128, 90, "a"),
+            stream("audio/mpeg", 128, 95, "b"),
+            stream("audio/mpeg", 128, 95, "c"),
+        ];
+        assert_eq!(picked(&equal), "b");
+        assert!(pick_stream_link(&[]).is_none());
     }
 
     #[test]

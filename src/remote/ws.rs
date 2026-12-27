@@ -1,5 +1,7 @@
 //! 7091 Axum HTTP server and WebSocket session loop.
 
+use std::time::Duration;
+
 use anyhow::Context;
 use axum::{
     body::{Body, Bytes},
@@ -605,7 +607,7 @@ fn radio_cover_error(status: StatusCode, error: CustomRadioError, error_info: &s
         .into_response()
 }
 
-/// Push live zone state immediately after 7091 connect (authoritative registry via Status).
+/// Push live zone state to a new 7091 connection (authoritative registry via Status).
 async fn push_initial_audio_events(
     socket: &mut WebSocket,
     app_config: &AppConfig,
@@ -629,6 +631,22 @@ async fn push_initial_audio_events(
             }
         }
     }
+}
+
+/// How long a connection waits for `secure/authenticate` before it gets the zones' state anyway
+/// (a client that never logs in).
+const LOGIN_WAIT: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 5 });
+/// How long after `secure/authenticate` its answer may take: three requests to the Miniserver of
+/// up to 5 s each. Only reached when the login was never answered.
+const LOGIN_ANSWER_WAIT: Duration = Duration::from_secs(20);
+
+/// Whether this is the App's login, whose answer the zones' state waits for.
+fn is_login(command: &str) -> bool {
+    command.trim_start().starts_with("secure/authenticate/")
+}
+
+fn is_login_answer(message: &Message) -> bool {
+    matches!(message, Message::Text(text) if text.contains("\"authenticate_result\""))
 }
 
 /// Commands a 7091 connection may have waiting while one runs.
@@ -665,13 +683,6 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
         return;
     }
 
-    push_initial_audio_events(
-        &mut socket,
-        &app_state.app_config,
-        app_state.from_api.clone(),
-    )
-    .await;
-
     let app_config = app_state.app_config.clone();
     let from_api = app_state.from_api.clone();
     let (async_outbound, mut async_outbound_rx) = mpsc::unbounded_channel();
@@ -705,13 +716,30 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
         }
     }));
 
+    // The App works out a zone's tile from the first state it gets, and again only from one that
+    // differs, and shows every tile idle until its login is answered. So no zone state goes out
+    // before that answer: a playing zone would keep an idle tile until something about it changed.
+    let mut snapshot_sent = false;
+    let snapshot_due = tokio::time::sleep(LOGIN_WAIT);
+    tokio::pin!(snapshot_due);
+
     loop {
         tokio::select! {
             Some(message) = async_outbound_rx.recv() => {
+                let logged_in = !snapshot_sent && is_login_answer(&message);
                 if socket.send(message).await.is_err() {
                     info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
                     return;
                 }
+                if logged_in {
+                    snapshot_sent = true;
+                    push_initial_audio_events(&mut socket, &app_config, from_api.clone()).await;
+                }
+            },
+            () = &mut snapshot_due, if !snapshot_sent => {
+                debug!(port = 7091, api = "remote", session_token, "no app login; sending zone states");
+                snapshot_sent = true;
+                push_initial_audio_events(&mut socket, &app_config, from_api.clone()).await;
             },
             option = socket.recv() => {
                 if let Some(result) = option {
@@ -724,6 +752,11 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                                     &session_token,
                                     utf8_bytes.trim(),
                                 );
+                                if !snapshot_sent && is_login(&utf8_bytes) {
+                                    snapshot_due
+                                        .as_mut()
+                                        .reset(tokio::time::Instant::now() + LOGIN_ANSWER_WAIT);
+                                }
                                 // Never waits: a full queue drops the command rather than stop
                                 // this loop from forwarding events and answering pings.
                                 match inbound.try_send(utf8_bytes) {
@@ -771,6 +804,8 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
             result = receiver.recv() => {
                 match result {
                     Ok(io_event) => match io_event {
+                        // The snapshot will carry it.
+                        IoEvent::State(_) if !snapshot_sent => {}
                         IoEvent::State(event) => {
                             if socket.send(Message::Text(event.wire())).await.is_err() {
                                 info!(port = 7091, api = "remote", session_token, "remote websocket send failed; closing");
@@ -806,6 +841,7 @@ async fn handle_socket(mut socket: WebSocket, app_state: AppState) {
                             }
                         }
                     },
+                    Err(RecvError::Lagged(_)) if !snapshot_sent => {}
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(
                             skipped,
@@ -886,6 +922,86 @@ mod tests {
     };
     use crate::upnp::stream::{relay_url, RelayProfile};
     use axum::http::{HeaderMap, Method, StatusCode, Uri};
+
+    /// The App shows a playing zone's tile only from a state that arrives after its login is
+    /// answered, so none may go out before; a client that never logs in gets it after a wait.
+    #[tokio::test]
+    async fn zone_states_wait_for_the_login() {
+        use super::{IoCommand, IoEvent, LOGIN_WAIT};
+        use crate::config::{zone::PlayerMapping, zone::ZoneConfigBody, AudioserverConfigFile};
+        use crate::player_state::{PlayerState, Playerid};
+        use futures_util::{SinkExt, StreamExt};
+        use tokio_tungstenite::tungstenite::Message;
+
+        fn zone(playerid: Playerid, title: &str) -> PlayerState {
+            PlayerState {
+                playerid,
+                title: title.into(),
+                ..Default::default()
+            }
+        }
+
+        let _config = AudioserverConfigFile::lock_for_test();
+        AudioserverConfigFile::reset_cache_for_test(AudioserverConfigFile {
+            audioserver: ZoneConfigBody {
+                players: vec![PlayerMapping {
+                    player_id: 1,
+                    name: "Living".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let (from_roon, _) = tokio::sync::broadcast::channel(16);
+        let (from_api, mut commands) = tokio::sync::mpsc::channel(4);
+        tokio::spawn(async move {
+            while let Some(command) = commands.recv().await {
+                if let IoCommand::Statuses(ids, reply) = command {
+                    let _ = reply.send(ids.into_iter().map(|id| zone(id, "Snapshot")).collect());
+                }
+            }
+        });
+        let state = AppState {
+            app_config: AppConfig::new("504F94000002".into(), None, None, None).unwrap(),
+            client: Client::new(),
+            from_roon: from_roon.clone(),
+            from_api,
+        };
+        let app = axum::Router::new()
+            .route("/", axum::routing::any(super::ws_handler))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let (mut app, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        let next = |message: Option<Result<Message, _>>| {
+            let message: Result<Message, tokio_tungstenite::tungstenite::Error> =
+                message.expect("open");
+            message.unwrap().into_text().unwrap().to_string()
+        };
+        assert!(next(app.next().await).starts_with("LWSS V"));
+        // A command is answered, so the connection is listening to events by now.
+        app.send(Message::from("audio/cfg/mac")).await.unwrap();
+        assert!(next(app.next().await).contains("mac_result"));
+        let _ = from_roon.send(IoEvent::State(zone(Playerid(1), "Too early").into()));
+        app.send(Message::from(
+            "secure/authenticate/admin/bm90LXJzYQ%3D%3D/bm90LWFlcw%3D%3D",
+        ))
+        .await
+        .unwrap();
+        assert!(next(app.next().await).contains("authenticate_result"));
+        assert!(next(app.next().await).contains("Snapshot"));
+        let _ = from_roon.send(IoEvent::State(zone(Playerid(1), "Later").into()));
+        assert!(next(app.next().await).contains("Later"));
+
+        let connected = std::time::Instant::now();
+        let (mut silent, _) = tokio_tungstenite::connect_async(&url).await.unwrap();
+        assert!(next(silent.next().await).starts_with("LWSS V"));
+        assert!(next(silent.next().await).contains("Snapshot"));
+        assert!(connected.elapsed() >= LOGIN_WAIT);
+    }
 
     /// What the speaker receives: a relayed stream is answered HTTP/1.0 without chunking and
     /// ends when the connection closes; anything else keeps hyper's chunked HTTP/1.1.
