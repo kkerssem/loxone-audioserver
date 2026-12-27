@@ -169,7 +169,7 @@ Envelope: `{ "audio_event": [ PlayerState, … ] }`. Uses [`connected_idle_state
 
 | Implementation | Behavior |
 |----------------|----------|
-| **Current** | `push_initial_audio_events` → `fetch_connect_player_states` (live per zone, idle fallback); coordinator broadcasts. Zones with a speaker show its polled status; Cast radio zones use [`CastPlaybackManager`](../src/cast/manager.rs) in `Status` / `getplayersdetails`. |
+| **Current** | Once `secure/authenticate` is answered (or 5 s without a login; [why](traffic-paths.md#connect-time-audio_event)): `push_initial_audio_events` → `fetch_connect_player_states` (live per zone, idle fallback); coordinator broadcasts. Zones with a speaker show its polled status; Cast radio zones use [`CastPlaybackManager`](../src/cast/manager.rs) in `Status` / `getplayersdetails`. |
 | **Reference** | Zone notifier → `audio_event` |
 | **UI scripts** | **Inferred** — UI subscribes to WS pushes (no literal `audio_event` in `controls1.js`) |
 

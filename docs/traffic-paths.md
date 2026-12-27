@@ -99,11 +99,11 @@ Each inbound line is logged by [`src/command_audit.rs`](../src/command_audit.rs)
 
 ## Connect-time `audio_event`
 
-New WebSocket clients receive a per-zone snapshot on connect (registry state, or an idle shell):
+New WebSocket clients receive a per-zone snapshot (registry state, or an idle shell): on 7095 on connect, on 7091 once `secure/authenticate` is answered, or after 5 s without a login. The App shows a zone's tile as playing only from a state that arrives after its login, and works the tile out again only when a state differs, so on 7091 no `audio_event` goes out before the snapshot.
 
 | Port | Implementation |
 |------|----------------|
-| 7091 | [`remote/ws.rs`](../src/remote/ws.rs) → [`resync_connect_audio_events`](../src/connect_bootstrap.rs) |
+| 7091 | [`remote/ws.rs`](../src/remote/ws.rs) `push_initial_audio_events` → [`fetch_connect_player_states`](../src/connect_bootstrap.rs) |
 | 7095 | [`miniserver/ws.rs`](../src/miniserver/ws.rs) connect burst → [`fetch_connect_player_states`](../src/connect_bootstrap.rs) |
 
 Ongoing updates are **event-driven**: producers commit to [`ZoneRegistry`](../src/zone_registry.rs) and [`zone_publish`](../src/zone_publish.rs) broadcasts `IoEvent::State` → `audio_event` when mode, title, duration, cover, `audiopath` or volume change. The dedup key **omits `time`** so the mini player can advance the scrubber locally every second during play.
