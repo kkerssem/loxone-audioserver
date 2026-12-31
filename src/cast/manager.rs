@@ -718,6 +718,7 @@ mod tests {
             title: "NPO 3FM".into(),
             cover_url: None,
             is_custom: false,
+            quality: None,
         }
     }
 

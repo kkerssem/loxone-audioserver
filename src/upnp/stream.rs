@@ -24,7 +24,7 @@ use tracing::{debug, warn};
 
 use super::{didl, ssdp, xml_escape, Renderer};
 use crate::player_state::Mode;
-use crate::speaker::{SpeakerPower, SpeakerStation, SpeakerStatus};
+use crate::speaker::{SpeakerPower, SpeakerStation, SpeakerStatus, StreamQuality};
 
 /// Base URL of our 7091 server (`http://host:7091`), set once at startup.
 static STREAM_RELAY: OnceLock<String> = OnceLock::new();
@@ -194,6 +194,18 @@ pub struct PlayedStream {
     pub cover_url: String,
     pub url: String,
     pub content_type: String,
+    /// Quality known before it plays, for a speaker that reports none ([`stream_quality`]).
+    pub quality: Option<StreamQuality>,
+}
+
+/// Quality of a resolved stream: what its directory says, else FLAC when the relay or the
+/// station's type says so (other types are guesses from the URL).
+pub fn stream_quality(listed: Option<StreamQuality>, content_type: &str) -> Option<StreamQuality> {
+    listed.or_else(|| {
+        let flac = content_type.to_ascii_lowercase().contains("flac");
+        flac.then(|| StreamQuality::from_codec(content_type, 0, 0, 0))
+            .flatten()
+    })
 }
 
 impl PlayedStream {
@@ -327,6 +339,8 @@ impl UpnpRadio {
         status.position_s = 0;
         status.station = Some(Arc::new(played.station()));
         status.track_path.clear();
+        // What the speaker measures beats what the directory lists.
+        status.quality = status.quality.take().or_else(|| played.quality.clone());
         if idle {
             status.mode = Some(Mode::Pause);
         }
@@ -363,6 +377,7 @@ impl UpnpRadio {
             title,
             cover_url: resolved.cover_url.unwrap_or_default(),
             url,
+            quality: stream_quality(resolved.quality, &content_type),
             content_type,
         };
         self.play_stream(&stream, woke, wake_timeout).await
@@ -706,6 +721,7 @@ mod tests {
             cover_url: "http://example.org/c.png".into(),
             url: "http://example.org/live".into(),
             content_type: "audio/mpeg".into(),
+            quality: StreamQuality::from_codec("audio/mpeg", 192, 0, 0),
         }
     }
 
@@ -730,6 +746,23 @@ mod tests {
             assert_eq!(status.mode, Some(Mode::Pause));
             assert!(status.station.is_some());
         }
+    }
+
+    #[test]
+    fn a_stream_shows_the_listed_quality_until_the_speaker_measures_it() {
+        let radio = radio_with(&stream(), Instant::now());
+        let detail = |status: &SpeakerStatus| status.quality.as_ref().unwrap().text().detail;
+        let mut status = playing("Radio 2", Some(Mode::Play));
+        radio.present(&mut status, true);
+        assert_eq!(detail(&status), "192 kbps");
+        let mut status = playing("Radio 2", Some(Mode::Play));
+        status.quality = StreamQuality::from_codec("mp3", 192, 44_100, 16);
+        radio.present(&mut status, true);
+        assert_eq!(detail(&status), "192 kbps, 44.1 kHz");
+
+        assert_eq!(stream_quality(None, "audio/mpeg"), None, "a guessed type");
+        let flac = stream_quality(None, "audio/x-flac").unwrap();
+        assert_eq!(flac.text().label, "FLAC");
     }
 
     #[test]

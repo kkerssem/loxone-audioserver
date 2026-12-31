@@ -376,6 +376,8 @@ async fn status_and_binding_through_the_coordinator() {
     assert_eq!(status["audioserver"]["serial"], "504F94000002");
     assert_eq!(status["miniserver"]["paired"], false);
     assert!(status["diagnosis"]["zones"].is_array());
+    assert!(status["now_playing"].is_object());
+    assert!(status["diagnosis"].get("now_playing").is_none());
 
     // Not paired: there are no Loxone zones to bind.
     let response = reqwest::Client::new()

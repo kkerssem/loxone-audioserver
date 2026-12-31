@@ -304,6 +304,7 @@ pub fn parse_status(
         track_path: json_str(player_data, "/trackRoles/path").to_string(),
         list_path: list_path(player_data),
         play_mode: None,
+        quality: crate::speaker::StreamQuality::from_player_data(player_data),
     }
 }
 

@@ -54,6 +54,7 @@ mod tests {
             title: "Test Station".into(),
             cover_url: None,
             is_custom: false,
+            quality: None,
         }
     }
 

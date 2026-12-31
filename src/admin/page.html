@@ -6,14 +6,14 @@
 <title>Audioserver</title>
 <style>
 :root {
-  --bg: #f0f0f0; --card: #ffffff; --text: #1d1d1f; --muted: #6b6b70; --line: #e3e3e6;
-  --hero: #6f3a63; --hero-text: #ffffff; --accent: #4f8f37;
+  --bg: #f0f0f0; --card: #ffffff; --text: #1d1d1f; --muted: #62626a; --soft: #f6f4f6; --plum: #6f3a63; --line: #e3e3e6;
+  --hero: #6f3a63; --hero-text: #ffffff; --accent: #3f7a2a; --on-accent: #ffffff;
   --danger: #c0392b; --danger-bg: #fdecea; --ok: #2e7d32; --input: #ffffff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161618; --card: #222225; --text: #ececee; --muted: #a0a0a8; --line: #34343a;
-    --hero: #4d2845; --hero-text: #ffffff; --accent: #7cc25f;
+    --bg: #161618; --card: #222225; --text: #ececee; --muted: #a8a8b0; --soft: #2b2a2e; --plum: #d9a6cd; --line: #34343a;
+    --hero: #4d2845; --hero-text: #ffffff; --accent: #7cc25f; --on-accent: #10200a;
     --danger: #ff6b5b; --danger-bg: #3a1d1a; --ok: #7cc25f; --input: #2b2b2f;
   }
 }
@@ -29,7 +29,7 @@ nav { background: var(--card); border-bottom: 1px solid var(--line); display: fl
   gap: 8px; overflow-x: auto; }
 nav a { padding: 12px 16px; color: var(--text); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; }
 nav a.on { color: var(--accent); border-bottom-color: var(--accent); }
-main { padding: 16px; }
+main.wrap { max-width: 1112px; padding: 16px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 20px; margin-bottom: 16px; }
 .card h2 { margin: 0 0 16px; font-size: 20px; font-weight: 600; }
 .card h3 { margin: 20px 0 8px; font-size: 15px; }
@@ -42,24 +42,67 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 .muted { color: var(--muted); }
-.zone { border-top: 1px solid var(--line); padding: 14px 0; display: grid; gap: 10px;
-  grid-template-columns: minmax(140px, 1fr) minmax(200px, 2fr) minmax(200px, 2fr) auto; align-items: start; }
-.zone:first-of-type { border-top: 0; }
-.zone .name { font-weight: 600; }
+.zones { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: start; }
+.intro { margin: 12px 0 20px; } .intro h2 { margin: 0; font-size: 24px; font-weight: 600; } .intro p { margin: 4px 0 0; color: var(--muted); }
+.zone { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.now { display: flex; gap: 16px; padding: 16px; }
+.cover { width: clamp(104px, 30vw, 144px); height: clamp(104px, 30vw, 144px); flex-shrink: 0; border-radius: 6px; object-fit: cover; }
+div.cover { background: var(--soft); color: var(--muted); display: flex; align-items: center; justify-content: center; }
+.cover .icon { width: 50%; height: 50%; }
+.icon { width: 36px; height: 36px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.now .info { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.now .head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; color: var(--muted); }
+.now h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--plum); }
+.now h3, .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now .title { margin-top: 6px; font-size: 20px; font-weight: 600; line-height: 1.25; }
+.quality { display: flex; gap: 9px; margin-top: 10px; font-size: 14px; }
+.quality svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; fill: var(--line); }
+.quality rect.lit { fill: var(--plum); }
+.quality b { font-weight: 600; }
+.foot { margin-top: auto; padding-top: 10px; font-size: 13px; color: var(--muted); }
+.foot div { display: flex; justify-content: space-between; gap: 8px; }
+.foot .time { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bar { display: block; height: 3px; margin-bottom: 5px; border-radius: 2px; background: var(--line); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.idle { margin: auto 0; color: var(--muted); } .idle b { display: block; font-size: 18px; font-weight: 600; color: var(--text); }
+.speaker { border-top: 1px solid var(--line); padding: 10px 16px; display: flex; align-items: center; gap: 12px; }
+.speaker > div { flex: 1; min-width: 0; line-height: 1.35; } .speaker b { display: block; font-weight: 600; }
+.speaker span, td small { display: block; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
+.speaker button { min-height: 44px; padding: 0 14px; border-radius: 6px; white-space: nowrap; }
+.edit { background: var(--soft); border-top: 1px solid var(--line); padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+.edit label { display: block; font-size: 14px; margin-bottom: 6px; } .edit summary { padding: 8px 0; font-size: 14px; color: var(--muted); cursor: pointer; }
+.edit select, .edit input { min-height: 44px; } .edit button, .savebar button { min-height: 44px; }
 label.small { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
 select, input { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--input); color: var(--text); font: inherit; }
-.services { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.service { border: 1px solid var(--line); border-radius: 6px; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-.service p { margin: 0; font-size: 14px; }
-.switch { display: flex; align-items: center; gap: 8px; font-size: 16px; cursor: pointer; }
-.switch input { width: auto; margin: 0; }
-.notes { padding-left: 20px; font-size: 14px; }
-.notes li { margin: 4px 0; }
+.services { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr)); gap: 16px; align-items: start; }
+.service { background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.service .art { display: block; width: 100%; height: 180px; } .service.off .art { opacity: .35; }
+.service .body { padding: 18px; display: flex; flex-direction: column; gap: 16px; }
+.service p, .service h3, .service h4 { margin: 0; } .service h3 { font-size: 22px; font-weight: 600; line-height: 1.2; }
+.service h4 { font-size: 14px; font-weight: 600; margin-bottom: 8px; } .service .note { font-size: 14px; color: var(--muted); }
+.service .top { display: flex; justify-content: space-between; gap: 12px; } .service .err { color: var(--danger); }
+input[type=checkbox].switch { appearance: none; -webkit-appearance: none; flex-shrink: 0; width: 56px; height: 32px; margin: 6px 0; padding: 0; border: 0;
+  border-radius: 16px; background: #7c7c84; position: relative; cursor: pointer; }
+.switch::before { content: ""; position: absolute; top: 4px; left: 4px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .15s; }
+input[type=checkbox].switch:checked { background: #3f7a2a; } .switch:checked::before { left: 28px; }
+.switch::after { content: ""; position: absolute; inset: -6px 0; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: 8px; }
+.tile { min-height: 118px; padding: 10px 8px; border: 2px solid var(--line); border-radius: 8px; display: flex; flex-direction: column;
+  align-items: center; gap: 4px; line-height: 1.3; font-size: 13px; }
+.tile .icon { width: 44px; height: 44px; } .tile b { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; } .tile span { color: var(--muted); }
+.tile[aria-pressed=true] { border-color: var(--accent); background: var(--soft); }
+.track { display: flex; gap: 14px; align-items: center; font-size: 14px; } .track + .track { margin-top: 12px; }
+.track > div:last-child { min-width: 0; } .track .cover { width: 88px; height: 88px; } .track b { display: block; font-size: 17px; font-weight: 600; }
+.track .rooms { font-weight: 600; color: var(--plum); }
+.savebar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 16px 0; padding: 12px 16px; background: var(--card);
+  border: 1px solid var(--accent); border-radius: 10px; } .savebar span { flex: 1 1 200px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .switch::before { transition: none; } }
 .manual { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
 button { padding: 8px 16px; border: 1px solid var(--line); border-radius: 4px; background: var(--card);
   color: var(--text); font: inherit; cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button.danger { color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: .5; cursor: default; }
 .msg { font-size: 13px; margin-top: 6px; min-height: 1em; }
@@ -79,7 +122,6 @@ dialog p { margin: 0; padding: 16px 20px; }
 dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line); }
 .hidden { display: none !important; }
 @media (max-width: 760px) {
-  .zone { grid-template-columns: 1fr; }
   .hero h1 { font-size: 28px; }
 }
 </style>
@@ -102,37 +144,36 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
     <div id="problems"></div>
   </section>
 
-  <section id="zones" class="card hidden">
-    <h2>Zones</h2>
-    <p class="muted">Pick the speaker that plays each Loxone zone, and the Cast device for radio. Changes apply right away.</p>
-    <div id="zone-list"></div>
+  <section id="zones" class="hidden">
+    <div class="intro"><h2>Zones</h2><p>What each Loxone zone is playing, and the speaker it plays on.</p></div>
+    <div id="zone-list" class="zones"></div>
   </section>
 
-  <section id="music" class="card hidden">
-    <h2>Music</h2>
-    <p class="muted">The music services the Loxone App offers. Switching one off hides its menus and search; room favorites saved from it keep playing.</p>
+  <section id="music" class="hidden">
+    <div class="intro"><h2>Music</h2><p>The services the Loxone App offers. Room favorites keep playing when a service is off.</p></div>
     <div class="services">
-      <div class="service">
-        <label class="switch"><input type="checkbox" id="qobuz-on" aria-label="Qobuz"><b>Qobuz</b></label>
-        <p>Browsed and played through your Naim and KEF speakers' own Qobuz login. Each zone plays Qobuz on its own speaker.</p>
-        <label class="small" for="qobuz-speaker">Browse through</label>
-        <select id="qobuz-speaker"></select>
-        <div class="row"><button id="qobuz-save" class="primary" disabled>Save</button></div>
-        <div class="msg" id="qobuz-msg"></div>
+      <div class="service" id="qobuz">
+        <svg class="art" viewBox="0 0 520 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="520" height="180" fill="#2b1a33"/><circle cx="270" cy="90" r="80" fill="#15151a"/><circle cx="270" cy="90" r="72" fill="none" stroke="#3b3b45" stroke-width="1.5"/><circle cx="270" cy="90" r="62" fill="none" stroke="#3b3b45" stroke-width="1.5"/><circle cx="270" cy="90" r="52" fill="none" stroke="#3b3b45" stroke-width="1.5"/><circle cx="270" cy="90" r="42" fill="none" stroke="#3b3b45" stroke-width="1.5"/><circle cx="270" cy="90" r="28" fill="#f2b66d"/><circle cx="270" cy="90" r="4" fill="#15151a"/><g transform="translate(110 10) scale(1.3333333333333333)"><rect width="120" height="120" fill="#f2b66d"/><path d="M28 76a32 32 0 1 0 64 0a32 32 0 1 0 -64 0Z" fill="#d9502e"/><path d="M0 78H120V120H0Z" fill="#3a2a4d"/><path d="M32 87H88V90H32Z M42 97H78V100H42Z M52 107H68V110H52Z" fill="#f2b66d"/></g><g transform="translate(372 10) scale(0.6333333333333333)"><rect width="120" height="120" fill="#173a66"/><path d="M0 120L74 0H120V44L62 120Z" fill="#2f77b5"/><path d="M0 62L40 0H62L0 98Z" fill="#9cc8e6"/><path d="M75 86a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z" fill="#f3efe2"/></g><g transform="translate(372 94) scale(0.6333333333333333)"><rect width="120" height="120" fill="#232946"/><path d="M57 42a21 21 0 1 0 42 0a21 21 0 1 0 -42 0Z" fill="#eee6cf"/><path d="M0 88Q34 62 66 86T120 78V120H0Z" fill="#4b5a94"/><path d="M0 104Q42 84 78 102T120 98V120H0Z" fill="#161b33"/></g><g transform="translate(456 10) scale(0.6333333333333333)"><rect width="120" height="120" fill="#232946"/><path d="M57 42a21 21 0 1 0 42 0a21 21 0 1 0 -42 0Z" fill="#eee6cf"/><path d="M0 88Q34 62 66 86T120 78V120H0Z" fill="#4b5a94"/><path d="M0 104Q42 84 78 102T120 98V120H0Z" fill="#161b33"/></g><g transform="translate(456 94) scale(0.6333333333333333)"><rect width="120" height="120" fill="#f2b66d"/><path d="M28 76a32 32 0 1 0 64 0a32 32 0 1 0 -64 0Z" fill="#d9502e"/><path d="M0 78H120V120H0Z" fill="#3a2a4d"/><path d="M32 87H88V90H32Z M42 97H78V100H42Z M52 107H68V110H52Z" fill="#f2b66d"/></g><g transform="translate(18 10) scale(0.6333333333333333)"><rect width="120" height="120" fill="#173a66"/><path d="M0 120L74 0H120V44L62 120Z" fill="#2f77b5"/><path d="M0 62L40 0H62L0 98Z" fill="#9cc8e6"/><path d="M75 86a13 13 0 1 0 26 0a13 13 0 1 0 -26 0Z" fill="#f3efe2"/></g><g transform="translate(18 94) scale(0.6333333333333333)"><rect width="120" height="120" fill="#232946"/><path d="M57 42a21 21 0 1 0 42 0a21 21 0 1 0 -42 0Z" fill="#eee6cf"/><path d="M0 88Q34 62 66 86T120 78V120H0Z" fill="#4b5a94"/><path d="M0 104Q42 84 78 102T120 98V120H0Z" fill="#161b33"/></g></svg>
+        <div class="body">
+          <div class="top"><div><h3>Qobuz</h3><div class="note" id="qobuz-msg"></div></div>
+            <input type="checkbox" role="switch" class="switch" id="qobuz-on" aria-label="Qobuz"></div>
+          <p>Albums, playlists and search, using the Qobuz login on your Naim and KEF speakers.</p>
+          <div id="qobuz-through"><h4 id="qobuz-through-h">Browse through</h4><div class="tiles" id="qobuz-speakers" role="group" aria-labelledby="qobuz-through-h"></div></div>
+          <div id="qobuz-now"></div>
+        </div>
       </div>
-      <div class="service">
-        <label class="switch"><input type="checkbox" id="tunein-on" aria-label="TuneIn"><b>TuneIn</b></label>
-        <p>Radio stations from TuneIn in the Loxone App's Radio menu and search. Custom streams stay available when it's off. The App shows the change the next time it connects.</p>
-        <p class="muted">TuneIn account presets aren't supported: TuneIn only hands them to its registered partners.</p>
-        <div class="row"><button id="tunein-save" class="primary" disabled>Save</button></div>
-        <div class="msg" id="tunein-msg"></div>
+      <div class="service" id="tunein">
+        <svg class="art" viewBox="0 0 520 180" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="520" height="180" fill="#123b4a"/><g fill="none" stroke="#2f7f8f" stroke-width="3" stroke-linecap="round"><path d="M236 50a34 34 0 0 1 48 0"/><path d="M222 36a54 54 0 0 1 76 0"/><path d="M208 22a74 74 0 0 1 104 0"/></g><circle cx="260" cy="64" r="6" fill="#f0c75e"/><text x="80" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">90</text><text x="140" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">93</text><text x="200" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">96</text><text x="320" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">102</text><text x="380" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">105</text><text x="440" y="102" text-anchor="middle" font-size="15" fill="#d8eef0" font-family="system-ui,sans-serif">108</text><path d="M20 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M32 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M44 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M56 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M68 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M80 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M92 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M104 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M116 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M128 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M140 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M152 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M164 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M176 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M188 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M200 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M212 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M224 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M236 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M248 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M260 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M272 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M284 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M296 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M308 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M320 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M332 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M344 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M356 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M368 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M380 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M392 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M404 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M416 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M428 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M440 114V146" stroke="#9fd0d6" stroke-width="2.5"/><path d="M452 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M464 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M476 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M488 128V146" stroke="#9fd0d6" stroke-width="1.5"/><path d="M500 114V146" stroke="#9fd0d6" stroke-width="2.5"/><rect x="258" y="76" width="4" height="84" rx="2" fill="#f0c75e"/></svg>
+        <div class="body">
+          <div class="top"><div><h3>TuneIn</h3><div class="note" id="tunein-msg"></div></div>
+            <input type="checkbox" role="switch" class="switch" id="tunein-on" aria-label="TuneIn"></div>
+          <p>Radio stations in the Loxone App's Radio menu and search.</p>
+          <div id="tunein-now"></div>
+          <p class="note">Custom streams stay in the Radio menu when TuneIn is off. The App shows a change the next time it connects. TuneIn account presets aren't supported.</p>
+        </div>
       </div>
     </div>
-    <h3>Not supported</h3>
-    <ul class="muted notes">
-      <li><b>Spotify</b>: only from the Spotify app (Spotify Connect). The speakers offer no Spotify catalogue to browse.</li>
-      <li><b>TIDAL, Deezer, Amazon Music, HIGHRESAUDIO</b>: offered by KEF W2 speakers through airable, but not by the audioserver.</li>
-    </ul>
+    <div id="music-save" class="savebar hidden"><span id="music-msg" role="status"></span><button id="music-undo">Undo</button><button id="music-ok" class="primary">Save</button></div>
   </section>
 
   <section id="network" class="card hidden">
@@ -173,10 +214,7 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; padding: 1
 const base = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
 const KINDS = [["kef_stream800", "KEF (LS60, LSX II, LS50 Wireless II)"], ["naim_stream800", "Naim (Mu-so 2nd gen)"],
   ["kef_legacy", "KEF LSX (first generation)"], ["beo", "Bang & Olufsen (BeoLink)"]];
-let status = null, uptimeBase = 0, uptimeAt = Date.now();
-const dirty = new Set();
-// Zone → time of its last save, so "Saved" survives the periodic re-render for a while.
-const savedAt = {};
+let status = null, uptimeBase = 0, uptimeAt = Date.now(), receivedAt = Date.now();
 
 const $ = id => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
@@ -224,7 +262,8 @@ function render(s) {
   $("problems").replaceChildren(problems.length
     ? el("ul", { className: "problems" }, ...problems.map(p => el("li", { textContent: p })))
     : el("span", { className: "allgood", textContent: "None: every zone has what it needs." }));
-  if (dirty.size === 0) renderZones();
+  receivedAt = Date.now();
+  renderZones();
   renderMusic();
   renderDevices();
 }
@@ -245,81 +284,254 @@ function speakers(withManual = false) {
   const seen = new Set();
   return all.filter(sp => !seen.has(sp.id) && seen.add(sp.id));
 }
-const kindLabel = k => (KINDS.find(x => x[0] === k) || [k, k])[1];
 
-// The speakers that can browse Qobuz: those zones use that are a Naim or a KEF W2.
-let qobuzDirty = false, tuneinDirty = false;
+// Line drawings by speaker shape.
+const ICONS = {
+  qb: "M12 12H36a4 4 0 0 1 4 4V37a4 4 0 0 1-4 4H12a4 4 0 0 1-4-4V16a4 4 0 0 1 4-4Z M17 12a7 3.5 0 0 1 14 0 M8 35H40",
+  tower: "M11 5H19V41H11Z M29 5H37V41H29Z M8 43H22 M26 43H40 M13 13a2 2 0 1 0 4 0a2 2 0 1 0 -4 0ZM31 13a2 2 0 1 0 4 0a2 2 0 1 0 -4 0Z",
+  pair: "M6 12H20V37H6Z M28 12H42V37H28Z M9 26a4 4 0 1 0 8 0a4 4 0 1 0 -8 0ZM31 26a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
+  m3: "M16 7H32a5 5 0 0 1 5 5V36a5 5 0 0 1-5 5H16a5 5 0 0 1-5-5V12a5 5 0 0 1 5-5Z M11 32H37",
+  none: "M24 14V34 M14 24H34",
+  bar: "M8 16H40a3 3 0 0 1 3 3V30a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V19a3 3 0 0 1 3-3Z M12 33V36 M36 33V36 M21 24.5a3 3 0 1 0 6 0a3 3 0 1 0-6 0Z",
+  auto: "M8 24a16 16 0 0 1 28-10.5 M36 6V14H28 M40 24a16 16 0 0 1-28 10.5 M12 42V34H20",
+  box: "M10 10H38V38H10Z M17 24a7 7 0 1 0 14 0a7 7 0 1 0-14 0Z" };
+const svgEl = (tag, attrs, ...kids) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  e.append(...kids); return e;
+};
+const icon = name => svgEl("svg", { viewBox: "0 0 48 48", class: "icon", "aria-hidden": "true" }, svgEl("path", { d: ICONS[name] }));
+function shape(s) {
+  if (!s) return "none";
+  if (s.kind === "naim_stream800") return s.type.includes("Qb") ? "qb" : "bar";
+  if (s.kind === "beo") return s.type.includes("M3") ? "m3" : "box";
+  return s.type.startsWith("LS60") ? "tower" : "pair";
+}
+
+const zoneName = id => (status.diagnosis.zones.find(z => z.zone === id) || {}).name || "zone " + id;
+const bound = z => typeof z.speaker === "object" ? z.speaker : null;
+const names = list => list.length < 2 ? list.join("") : list.slice(0, -1).join(", ") + " and " + list[list.length - 1];
+
+// A Qobuz account plays one stream: rooms with the same Qobuz track share it.
+function sharing(zone) {
+  const all = status.now_playing, n = all[zone], key = p => [p.title, p.artist, p.album].join("\n");
+  if (!n || n.source !== "Qobuz" || !n.playing) return [];
+  return Object.keys(all).map(Number)
+    .filter(id => id !== zone && all[id].source === "Qobuz" && all[id].playing && key(all[id]) === key(n));
+}
+// The stream's quality; a speaker that only says "hi-res" takes the details from a room that shares it.
+function qualityOf(zone) {
+  const own = status.now_playing[zone].quality;
+  if (own && own.detail) return own;
+  return sharing(zone).map(id => status.now_playing[id].quality).find(q => q && q.detail) || own;
+}
+const LINE_INPUTS = ["Analog", "Aux", "Bluetooth", "Coaxial", "HDMI", "Optical", "TV", "USB"];
+function qualityLine(zone) {
+  const q = qualityOf(zone);
+  if (!q) return LINE_INPUTS.includes(status.now_playing[zone].source) ? "" :
+    el("div", { className: "quality muted", textContent: "Streaming rate not reported" });
+  const bars = [[1, 10], [6.25, 6], [11.5, 1]].map(([x, y], i) =>
+    svgEl("rect", { x, y, width: 3.5, height: 15 - y, rx: 1, class: i < q.level ? "lit" : "" }));
+  return el("div", { className: "quality" }, svgEl("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }, ...bars),
+    el("div", {}, el("b", { textContent: q.label }), " " + q.detail));
+}
+function cover(n, fallback) {
+  const none = () => el("div", { className: "cover" }, icon(fallback));
+  if (!n || !n.cover) return none();
+  const img = el("img", { className: "cover", src: n.cover, alt: "" });
+  img.onerror = () => img.replaceWith(none());
+  return img;
+}
+const byline = n => [n.artist, n.album].filter(Boolean).join(" · ");
+const clock = s => Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
+function position(n) {
+  const at = n.position_s + (n.playing ? (Date.now() - receivedAt) / 1000 : 0);
+  return Math.max(0, Math.min(at, n.duration_s));
+}
+
+// ---------- Music tab ----------
+
+// Unsaved choices; null while the page shows what is saved.
+let draft = null, musicError = "", musicSavedAt = 0;
+const savedMusic = () => ({ qobuz_enabled: status.music.qobuz_enabled, tunein_enabled: status.music.tunein_enabled,
+  qobuz_browse_speaker: status.music.qobuz_browse_speaker || "" });
+function changeMusic(change) {
+  const saved = savedMusic();
+  draft = { ...saved, ...draft, ...change };
+  if (Object.keys(saved).every(k => saved[k] === draft[k])) draft = null;
+  musicError = ""; musicSavedAt = 0;
+  renderMusic();
+}
 function renderMusic() {
-  const m = status.music;
-  if (!qobuzDirty) renderQobuz(m);
-  if (!tuneinDirty) {
-    $("tunein-on").checked = m.tunein_enabled;
-    $("tunein-save").disabled = true;
-    note("tunein-msg", m.tunein_enabled ? "" : "Off: the Radio menu shows custom streams only.");
-  }
-}
-function renderQobuz(m) {
-  const sel = $("qobuz-speaker"), now = status.diagnosis.qobuz_browsing;
-  const can = speakers(true).filter(s => s.kind === "naim_stream800" || s.kind === "kef_stream800");
-  const auto = "Automatic" + (now && now.how !== "chosen" ? " (now " + now.speaker + ")" : "");
-  sel.replaceChildren(el("option", { value: "", textContent: auto }),
-    ...can.map(s => el("option", { value: s.id, textContent: (s.name || s.host) + " · " + kindLabel(s.kind) + " (zone " + s.zone + ")" })));
-  const chosen = m.qobuz_browse_speaker || "";
-  if (chosen && !can.some(s => s.id === chosen))
-    sel.append(el("option", { value: chosen, textContent: chosen + " (not used by a zone)" }));
-  sel.value = chosen;
-  $("qobuz-on").checked = m.qobuz_enabled;
-  sel.disabled = !m.qobuz_enabled;
-  if (!m.qobuz_enabled) note("qobuz-msg", "Off: the Loxone App shows no Qobuz.");
-  else if (!can.length) note("qobuz-msg", "No zone has a Naim or KEF speaker that can browse Qobuz.");
-  else if (now && now.how.startsWith("automatic (")) note("qobuz-msg", "The chosen speaker does not answer: browsing through " + now.speaker + ".", "err");
-  else if (now) note("qobuz-msg", "Browsing through " + now.speaker + ".");
-  else note("qobuz-msg", "");
-  $("qobuz-save").disabled = true;
-}
-$("qobuz-on").addEventListener("input", () => {
-  qobuzDirty = true; $("qobuz-save").disabled = false; $("qobuz-speaker").disabled = !$("qobuz-on").checked;
-});
-$("qobuz-speaker").addEventListener("input", () => { qobuzDirty = true; $("qobuz-save").disabled = false; });
-$("tunein-on").addEventListener("input", () => { tuneinDirty = true; $("tunein-save").disabled = false; });
-async function saveMusic(button, msg, body, done) {
-  $(button).disabled = true;
-  try {
-    const s = await send("music", "PUT", body);
-    done(); render(s);
-    const m = $(msg);
-    if (!m.className.includes("err")) m.className = "msg ok";
-    m.textContent = ("Saved. " + m.textContent).trim();
-  } catch (e) { $(button).disabled = false; note(msg, e.message, "err"); }
-}
-$("qobuz-save").onclick = () => saveMusic("qobuz-save", "qobuz-msg",
-  { qobuz_enabled: $("qobuz-on").checked, qobuz_browse_speaker: $("qobuz-speaker").value },
-  () => { qobuzDirty = false; });
-$("tunein-save").onclick = () => saveMusic("tunein-save", "tunein-msg",
-  { tunein_enabled: $("tunein-on").checked }, () => { tuneinDirty = false; });
+  const m = draft || savedMusic(), d = status.diagnosis, now = d.qobuz_browsing;
+  // Only a speaker a zone uses can be chosen.
+  const can = speakers(true).filter(s => s.zone !== undefined && (s.kind === "naim_stream800" || s.kind === "kef_stream800"));
+  const typeOf = id => (can.find(s => s.id === id) || { type: id }).type;
+  $("qobuz-on").checked = m.qobuz_enabled; $("tunein-on").checked = m.tunein_enabled;
+  $("qobuz").classList.toggle("off", !m.qobuz_enabled); $("tunein").classList.toggle("off", !m.tunein_enabled);
+  $("tunein-msg").textContent = m.tunein_enabled ? "On" : "Off, the Radio menu shows custom streams only";
 
+  let text = "On", err = false;
+  if (!m.qobuz_enabled) text = "Off, hidden in the Loxone App";
+  else if (!can.length) text = "No zone has a Naim or KEF speaker that can browse Qobuz";
+  else if (m.qobuz_browse_speaker !== savedMusic().qobuz_browse_speaker)
+    text = m.qobuz_browse_speaker ? "On, will browse through " + typeOf(m.qobuz_browse_speaker) : "On, will choose a speaker itself";
+  else if (now && now.how.startsWith("automatic (")) {
+    text = "The chosen speaker does not answer: browsing through " + typeOf(now.id); err = true;
+  } else if (now) text = "On, browsing through " + typeOf(now.id);
+  $("qobuz-msg").textContent = text; $("qobuz-msg").classList.toggle("err", err);
+
+  $("qobuz-through").classList.toggle("hidden", !m.qobuz_enabled || !can.length);
+  const tiles = [{ id: "", icon: "auto", type: "Automatic", brand: now && now.how !== "chosen" ? "Now " + typeOf(now.id) : "Picks a speaker", room: "" },
+    ...can.map(s => ({ ...s, icon: shape(s), room: zoneName(s.zone) }))];
+  if (m.qobuz_browse_speaker && !can.some(s => s.id === m.qobuz_browse_speaker))
+    tiles.push({ id: m.qobuz_browse_speaker, icon: "box", type: m.qobuz_browse_speaker, brand: "Not used by a zone", room: "" });
+  redraw("qobuz-speakers", [tiles.map(t => [t.id, t.icon, t.type, t.brand, t.room]), m.qobuz_browse_speaker], () => tiles.map(t => {
+    const b = el("button", { type: "button", className: "tile" }, icon(t.icon), el("b", { textContent: t.type }),
+      el("span", { textContent: t.brand }), t.room);
+    b.setAttribute("aria-pressed", t.id === m.qobuz_browse_speaker);
+    b.dataset.key = t.id;
+    b.onclick = () => changeMusic({ qobuz_browse_speaker: t.id });
+    return b;
+  }));
+  renderService("qobuz-now", m.qobuz_enabled ? "Qobuz" : null,
+    "A Qobuz account plays one stream at a time, so every room on Qobuz hears the same music.");
+  renderService("tunein-now", m.tunein_enabled ? "TuneIn" : null, "");
+
+  const saved = Date.now() - musicSavedAt < 8000;
+  $("music-save").classList.toggle("hidden", !draft && !saved);
+  for (const id of ["music-undo", "music-ok"]) $(id).classList.toggle("hidden", !draft);
+  $("music-msg").textContent = musicError || (draft ? "You have unsaved changes." : "Saved.");
+  $("music-msg").className = musicError ? "msg err" : "";
+}
+// What plays from a service, each stream once with its rooms.
+function renderService(id, source, note) {
+  const all = status.now_playing, seen = new Set(), streams = [];
+  for (const zone of Object.keys(all).map(Number)) {
+    if (!source || all[zone].source !== source || seen.has(zone)) continue;
+    const zones = [zone, ...sharing(zone)];
+    zones.forEach(z => seen.add(z));
+    streams.push({ n: all[zone], q: qualityOf(zone), rooms: names(zones.map(zoneName)) + (all[zone].playing ? "" : " (paused)") });
+  }
+  redraw(id, streams.map(({ n, q, rooms }) => [n.title, n.artist, n.album, n.cover, q, rooms]), () => !streams.length ? [] : [
+    el("h4", { textContent: "Playing now" }),
+    ...streams.map(({ n, q, rooms }) => el("div", { className: "track" }, cover(n, "box"), el("div", {},
+      el("b", { className: "clip", textContent: n.title }), el("div", { className: "clip muted", textContent: byline(n) }),
+      el("div", { textContent: q ? (q.label + " " + q.detail).trim() : "" }), el("div", { className: "rooms", textContent: rooms })))),
+    ...(note ? [el("p", { className: "note", style: "margin-top: 12px", textContent: note })] : [])]);
+}
+// Redraw an element only when what it shows changed, so covers do not flicker; a focused button
+// (by its data-key) keeps the focus.
+function redraw(target, shown, build) {
+  const box = typeof target === "string" ? $(target) : target, key = JSON.stringify(shown);
+  if (box.shown === key) return;
+  const focus = box.contains(document.activeElement) ? document.activeElement.dataset.key : undefined;
+  box.shown = key;
+  box.replaceChildren(...build());
+  if (focus !== undefined) [...box.querySelectorAll("[data-key]")].find(e => e.dataset.key === focus)?.focus();
+}
+$("qobuz-on").addEventListener("input", e => changeMusic({ qobuz_enabled: e.target.checked }));
+$("tunein-on").addEventListener("input", e => changeMusic({ tunein_enabled: e.target.checked }));
+$("music-undo").onclick = () => { draft = null; musicError = ""; renderMusic(); };
+$("music-ok").onclick = async () => {
+  $("music-ok").disabled = true;
+  try {
+    const s = await send("music", "PUT", draft);
+    draft = null; musicError = ""; musicSavedAt = Date.now();
+    render(s);
+  } catch (e) { musicError = e.message; renderMusic(); }
+  $("music-ok").disabled = false;
+};
+
+// ---------- Zones tab ----------
+
+// Zone → its card: what plays and the speaker are redrawn with each status, an open editor stays.
+const cards = new Map();
 function renderZones() {
-  const d = status.diagnosis, list = $("zone-list");
-  if (!d.zones.length) {
+  const zones = [...status.diagnosis.zones].sort((a, b) => a.zone - b.zone), list = $("zone-list");
+  for (const id of cards.keys()) if (!zones.some(z => z.zone === id)) cards.delete(id);
+  if (!zones.length) {
     list.replaceChildren(el("p", { className: "muted",
       textContent: "No zones yet: pair the audioserver with the Miniserver in Loxone Config first." }));
     return;
   }
-  const sps = speakers();
-  const zones = [...d.zones].sort((a, b) => a.zone - b.zone);
-  list.replaceChildren(...zones.map(z => zoneRow(z, status.bindings[z.zone] || {}, sps, d.cast_devices)));
+  for (const z of zones) if (!cards.has(z.zone)) cards.set(z.zone, zoneCard(z.zone));
+  const roots = zones.map(z => cards.get(z.zone).root);
+  if (roots.length !== list.children.length || roots.some((r, i) => r !== list.children[i])) list.replaceChildren(...roots);
+  for (const z of zones) drawCard(cards.get(z.zone), z);
+}
+function zoneCard(zone) {
+  const now = el("div", { className: "now" }), speaker = el("div", { className: "speaker" });
+  const root = el("article", { className: "zone" }, now, speaker);
+  root.dataset.zone = zone;
+  return { root, now, speaker, editor: null };
+}
+function idleText(z) {
+  const s = bound(z);
+  if (!s) return { "not found": ["Offline", "Nothing playing", "The speaker isn't on the network right now"],
+    "misconfigured": ["Not set up", "Speaker setting incomplete", "Choose a speaker, or give its address and type"] }[z.speaker]
+    || ["Not set up", "No speaker chosen", "Pick one to use this zone in the Loxone App"];
+  if (s.state === "not answering") return ["Offline", "Speaker not answering", "Check its power and network"];
+  if (s.state === "standby") return ["Standby", "Nothing playing", "The speaker is in standby"];
+  return ["Idle", "Nothing playing", "The speaker is ready"];
+}
+function drawCard(card, z) {
+  const n = status.now_playing[z.zone], s = bound(z), idle = idleText(z), shared = names(sharing(z.zone).map(zoneName));
+  const { position_s, ...steady } = n || {};
+  redraw(card.now, [z.name, s && s.type, steady, n && qualityOf(z.zone), shared, n ? 0 : idle], () => {
+    const head = el("div", { className: "head" }, el("h3", { textContent: z.name || "Zone " + z.zone }),
+      el("span", { textContent: n ? (n.playing ? "Playing" : "Paused") : idle[0] }));
+    const info = el("div", { className: "info" }, head);
+    if (!n) info.append(el("div", { className: "idle" }, el("b", { textContent: idle[1] }), idle[2]));
+    else {
+      const from = (n.source ? "From " + n.source : "") + (shared ? ", with " + shared : "");
+      info.append(el("div", { className: "title clip", textContent: n.title || n.source || "Unknown title", title: n.title }),
+        el("div", { className: "clip muted", textContent: byline(n), title: byline(n) }), qualityLine(z.zone),
+        el("div", { className: "foot" }, n.live ? "" : el("span", { className: "bar" }, el("i")),
+          el("div", {}, el("span", { textContent: from }), el("span", { className: "time", textContent: n.live ? "Live" : "" }))));
+    }
+    return [cover(n, shape(s)), info];
+  });
+  drawTime(card, n);
+  const missing = z.speaker === "not found", id = (status.bindings[z.zone] || {}).speaker_id;
+  redraw(card.speaker, [s && [s.type, s.brand, s.host], z.speaker, id, !!card.editor], () => {
+    const button = el("button", { type: "button", textContent: z.speaker === "not bound" ? "Choose a speaker" : "Change speaker" });
+    button.setAttribute("aria-expanded", !!card.editor);
+    button.setAttribute("aria-label", button.textContent + " for " + (z.name || "zone " + z.zone));
+    button.dataset.key = "edit";
+    button.onclick = () => card.editor ? closeEditor(card) : openEditor(card, z.zone);
+    return [icon(shape(s)), el("div", {}, el("b", { textContent: s ? s.type : missing ? "Speaker not found" : "No speaker" }),
+      el("span", { textContent: s ? s.brand + " · " + s.host : missing ? id : "This zone can't play yet" })), button];
+  });
+}
+function drawTime(card, n) {
+  if (!n || n.live) return;
+  const at = position(n), bar = card.now.querySelector(".bar i"), time = card.now.querySelector(".time");
+  if (bar) bar.style.width = 100 * at / n.duration_s + "%";
+  if (time) time.textContent = clock(at) + " / " + clock(n.duration_s);
+}
+setInterval(() => { if (status) for (const [zone, card] of cards) drawTime(card, status.now_playing[zone]); }, 1000);
+function closeEditor(card) {
+  card.editor.remove(); card.editor = null;
+  renderZones();
+  card.speaker.querySelector("button").focus();
+}
+function openEditor(card, zone) {
+  card.editor = editor(card, zone);
+  card.root.append(card.editor);
+  renderZones();
 }
 
-function zoneRow(z, b, sps, casts) {
-  const other = zone => zone !== undefined && zone !== null && zone !== z.zone ? " (zone " + zone + ")" : "";
-  const spSel = el("select");
+function editor(card, zone) {
+  const b = status.bindings[zone] || {}, sps = speakers(), casts = status.diagnosis.cast_devices;
+  const other = at => at !== undefined && at !== null && at !== zone ? " (" + zoneName(at) + ")" : "";
+  const spSel = el("select", { id: "speaker-" + zone });
   spSel.append(el("option", { value: "", textContent: "None" }));
-  const unbound = sps.filter(s => s.zone === undefined), bound = sps.filter(s => s.zone !== undefined);
-  for (const [label, group] of [["Not used by a zone", unbound], ["Used by a zone", bound]]) {
+  for (const [label, group] of [["Not used by a zone", sps.filter(s => s.zone === undefined)], ["Used by a zone", sps.filter(s => s.zone !== undefined)]]) {
     if (!group.length) continue;
     const g = el("optgroup", { label });
     for (const s of group) g.append(el("option", { value: "id:" + s.id,
-      textContent: s.name + " · " + kindLabel(s.kind) + " · " + s.host + other(s.zone) }));
+      textContent: s.type + " · " + s.brand + " · " + s.host + other(s.zone) }));
     spSel.append(g);
   }
   if (b.speaker_id && !sps.some(s => s.id === b.speaker_id))
@@ -327,27 +539,24 @@ function zoneRow(z, b, sps, casts) {
   spSel.append(el("option", { value: "manual", textContent: "Address and type…" }));
   spSel.value = b.speaker_id ? "id:" + b.speaker_id : b.speaker_host ? "manual" : "";
 
-  const host = el("input", { placeholder: "IP address or host", value: b.speaker_host || "" });
-  const kind = el("select");
+  const host = el("input", { placeholder: "IP address or host", value: b.speaker_host || "", ariaLabel: "Speaker address" });
+  const kind = el("select", { ariaLabel: "Speaker type" });
   kind.append(el("option", { value: "", textContent: "Type…" }), ...KINDS.map(([v, t]) => el("option", { value: v, textContent: t })));
   kind.value = b.speaker_kind || "";
   const manual = el("div", { className: "manual" }, host, kind);
-  manual.classList.toggle("hidden", spSel.value !== "manual");
 
-  const castSel = el("select");
+  const castSel = el("select", { id: "cast-" + zone });
   castSel.append(el("option", { value: "", textContent: "None" }));
   for (const c of casts) castSel.append(el("option", { value: c.id, textContent: c.name + " · " + c.host + other(c.zone) }));
   if (b.cast_device_id && !casts.some(c => c.id === b.cast_device_id))
     castSel.append(el("option", { value: b.cast_device_id, textContent: b.cast_device_id + " (not found)" }));
   castSel.value = b.cast_device_id || "";
 
-  const save = el("button", { className: "primary", textContent: "Save", disabled: true });
-  const recent = Date.now() - (savedAt[z.zone] || 0) < 8000;
-  const msg = el("div", { className: recent ? "msg ok" : "msg", textContent: recent ? "Saved" : "" });
-  const changed = () => {
-    dirty.add(z.zone); save.disabled = false; msg.textContent = "";
-    manual.classList.toggle("hidden", spSel.value !== "manual");
-  };
+  const save = el("button", { type: "button", className: "primary", textContent: "Save", disabled: true });
+  const cancel = el("button", { type: "button", textContent: "Cancel", onclick: () => closeEditor(card) });
+  const msg = el("div", { className: "msg err", role: "alert" });
+  const changed = () => { save.disabled = false; msg.textContent = ""; manual.classList.toggle("hidden", spSel.value !== "manual"); };
+  changed(); save.disabled = true;
   for (const i of [spSel, host, kind, castSel]) i.addEventListener("input", changed);
   save.onclick = async () => {
     const v = spSel.value;
@@ -357,21 +566,20 @@ function zoneRow(z, b, sps, casts) {
       // Keep a manual address set for this same speaker (mDNS unavailable).
       if (b.speaker_id === body.speaker_id) { body.speaker_host = b.speaker_host || ""; body.speaker_kind = b.speaker_kind || ""; }
     } else if (v === "manual") { body.speaker_host = host.value.trim(); body.speaker_kind = kind.value; }
-    save.disabled = true; msg.className = "msg"; msg.textContent = "Saving…";
+    save.disabled = true; save.textContent = "Saving…";
     try {
-      const s = await send("zones/" + z.zone, "PUT", body);
-      dirty.delete(z.zone); savedAt[z.zone] = Date.now(); render(s);
-    } catch (e) { save.disabled = false; msg.className = "msg err"; msg.textContent = e.message; }
+      const s = await send("zones/" + zone, "PUT", body);
+      render(s);
+      if (card.editor) closeEditor(card);
+    } catch (e) { save.disabled = false; save.textContent = "Save"; msg.textContent = e.message; }
   };
-  const row = el("div", { className: "zone" },
-    el("div", {}, el("div", { className: "name", textContent: z.zone + " · " + z.name }),
-      el("div", { className: "muted", textContent: z.playing })),
-    el("div", {}, el("label", { className: "small", textContent: "Speaker" }), spSel, manual),
-    el("div", {}, el("label", { className: "small", textContent: "Cast device (radio)" }), castSel),
-    el("div", {}, el("label", { className: "small", textContent: " " }), save, msg));
-  row.dataset.zone = z.zone;
-  return row;
+  return el("div", { className: "edit" },
+    el("div", {}, el("label", { htmlFor: spSel.id, textContent: "Speaker" }), spSel, manual),
+    el("details", {}, el("summary", { textContent: "Advanced: Cast device for radio" }),
+      el("label", { htmlFor: castSel.id, textContent: "Used only when the speaker can't play a radio stream itself, and for voice messages." }), castSel),
+    el("div", { className: "row" }, save, cancel), msg);
 }
+
 async function loadNetwork() {
   try {
     const n = await api("network"), i = n.interface;
@@ -393,7 +601,7 @@ async function loadNetwork() {
 function renderDevices() {
   if (!status) return;
   const d = status.diagnosis, rows = [];
-  for (const s of speakers(true)) rows.push([s.name || "—", kindLabel(s.kind), s.host, s.zone ?? "—"]);
+  for (const s of speakers(true)) rows.push([s.name || "—", [s.type, el("small", { textContent: s.brand })], s.host, s.zone ?? "—"]);
   for (const c of d.cast_devices) rows.push([c.name, "Google Cast", c.host, c.zone ?? "—"]);
   for (const z of d.zones) {
     const c = z.cast_device;
@@ -401,7 +609,7 @@ function renderDevices() {
       rows.push([c.name || c.id, "Google Cast", c.found ? "—" : "not found", z.zone]);
   }
   $("devices").replaceChildren(...(rows.length
-    ? rows.map(r => el("tr", {}, ...r.map(v => el("td", { textContent: v }))))
+    ? rows.map(r => el("tr", {}, ...r.map(v => el("td", {}, ...[v].flat()))))
     : [el("tr", {}, el("td", { colSpan: 4, className: "muted", textContent: "Nothing found yet." }))]));
 }
 
@@ -436,7 +644,7 @@ $("a-rescan").onclick = async () => {
   $("a-rescan").disabled = true; note("m-rescan", "Searching…");
   try {
     const s = await send("rescan", "POST", {});
-    dirty.clear(); render(s); loadNetwork();
+    render(s); loadNetwork();
     note("m-rescan", speakers().length + " speakers and " + s.diagnosis.cast_devices.length + " Cast devices known.", "ok");
   } catch (e) { note("m-rescan", e.message, "err"); }
   $("a-rescan").disabled = false;
@@ -477,7 +685,8 @@ async function refresh() {
     $("load-error").classList.remove("hidden");
   }
 }
-showTab(); refresh(); setInterval(refresh, 10000);
+showTab(); refresh(); setInterval(() => { if (!document.hidden) refresh(); }, 5000);
+addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 </script>
 </body>
 </html>

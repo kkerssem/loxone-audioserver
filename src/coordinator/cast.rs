@@ -282,6 +282,7 @@ mod radio_status_tests {
             title: "NPO 3FM".into(),
             cover_url: Some("https://cdn.example/cover.jpg".into()),
             is_custom: false,
+            quality: None,
         }
     }
 
@@ -309,6 +310,7 @@ mod radio_status_tests {
             title: "FM".into(),
             cover_url: None,
             is_custom: false,
+            quality: None,
         };
         let base =
             build_radio_player_state(Playerid(3), Some("Kitchen"), &resolved, Mode::Play, 40.0);

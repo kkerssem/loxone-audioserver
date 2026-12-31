@@ -15,7 +15,7 @@ mDNS service `_sues800device._tcp`. TXT records:
 | Key | Example | Use |
 |-----|---------|-----|
 | `manufacturer` | `KEF`, `Naim Audio` | Picks the vendor |
-| `model` | `Mu-so Qb` | Display only |
+| `model` | `Mu-so Qb` | Display only: the product type on the admin page ([`product.rs`](../../src/speaker/product.rs)) |
 | `name` | `Living room` | Speaker name as set in its app; matched against the Loxone zone name for automatic binding |
 | `uuid` | `ls60w-<uuid>`, `naims810x-<uuid>` | Stable id: what `speaker_id` in `audioserver-config.json` holds |
 | `ip` | | Address (the resolved host is used) |

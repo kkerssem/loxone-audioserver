@@ -9,6 +9,7 @@ mod browse;
 mod cast;
 mod config;
 mod diagnosis;
+mod now_playing;
 mod qobuz;
 mod speaker;
 mod status;
@@ -326,6 +327,7 @@ pub async fn run(
                     &discovered_speakers,
                     &speaker_manager,
                     &cast_manager,
+                    &registry,
                 ));
             }
             IoCommand::SetZoneBinding {
@@ -354,6 +356,7 @@ pub async fn run(
                         &discovered_speakers,
                         &speaker_manager,
                         &cast_manager,
+                        &registry,
                     )
                 });
                 let _ = reply.send(result);
@@ -370,6 +373,7 @@ pub async fn run(
                         &discovered_speakers,
                         &speaker_manager,
                         &cast_manager,
+                        &registry,
                     )
                 });
                 let _ = reply.send(result);
@@ -392,6 +396,7 @@ pub async fn run(
                     &discovered_speakers,
                     &speaker_manager,
                     &cast_manager,
+                    &registry,
                 ));
             }
             IoCommand::SpeakerStation { player_id, reply } => {
