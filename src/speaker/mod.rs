@@ -12,6 +12,8 @@ pub mod kef_auth;
 pub mod kef_legacy;
 pub mod manager;
 pub mod map;
+pub mod product;
+pub mod quality;
 pub mod stream800;
 
 use std::sync::Arc;
@@ -23,6 +25,7 @@ use crate::player_state::Mode;
 
 pub use discovery::DiscoveredSpeaker;
 pub use manager::{SpeakerEvent, SpeakerManager};
+pub use quality::StreamQuality;
 
 /// Which local API a speaker speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,6 +137,8 @@ pub struct SpeakerStatus {
     pub list_path: String,
     /// Repeat and shuffle; `None` when the speaker has none or did not say.
     pub play_mode: Option<PlayMode>,
+    /// Codec, bitrate and sample rate of what plays, as far as known.
+    pub quality: Option<StreamQuality>,
 }
 
 /// Repeat and shuffle of what the speaker plays (StreamUnlimited

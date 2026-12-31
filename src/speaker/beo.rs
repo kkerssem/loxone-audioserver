@@ -176,6 +176,8 @@ impl BeoState {
             list_path: String::new(),
             // Repeat and shuffle are not read from the B&O yet.
             play_mode: None,
+            // The notifications name no codec or bitrate.
+            quality: None,
         }
     }
 }

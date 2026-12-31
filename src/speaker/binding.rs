@@ -143,6 +143,7 @@ mod tests {
             id: id.into(),
             kind,
             name: name.into(),
+            model: String::new(),
             host: format!("host-{id}"),
         }
     }

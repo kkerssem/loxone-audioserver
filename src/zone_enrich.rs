@@ -205,6 +205,7 @@ mod tests {
             title: "FM".into(),
             cover_url: None,
             is_custom: false,
+            quality: None,
         };
         let base =
             build_radio_player_state(Playerid(2), Some("Kitchen"), &resolved, Mode::Play, 50.0);

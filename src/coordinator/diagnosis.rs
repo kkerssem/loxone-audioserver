@@ -5,9 +5,9 @@
 //! is plain nested objects with short one-line values, in reading order: struct field order is
 //! the order on screen.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-use super::qobuz::BrowseChoice;
+use super::{now_playing::NowPlaying, qobuz::BrowseChoice};
 
 use serde::Serialize;
 
@@ -15,11 +15,12 @@ use crate::{
     cast::{cast_device_ids_match, known_cast_devices, CastDeviceInfo, CastPlaybackManager},
     config::{PlayerMapping, ZoneConfig},
     loxone_config::ZoneDescriptor,
-    player_state::Mode,
+    player_state::{Mode, Playerid},
     speaker::{
         binding::{is_bound, resolve_targets, ZoneSpeakerTarget},
-        DiscoveredSpeaker, SpeakerKind, SpeakerManager, SpeakerPower, SpeakerStatus,
+        product, DiscoveredSpeaker, SpeakerKind, SpeakerManager, SpeakerPower, SpeakerStatus,
     },
+    zone_registry::ZoneRegistry,
 };
 
 #[derive(Debug, Serialize)]
@@ -37,6 +38,9 @@ pub(crate) struct DiagnosisReport {
     unbound_speakers: Vec<SpeakerReport>,
     /// Cast devices found by the last browse.
     cast_devices: Vec<CastDeviceReport>,
+    /// What each zone plays, for the admin page; not part of the App's report.
+    #[serde(skip)]
+    pub(crate) now_playing: BTreeMap<usize, NowPlaying>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +104,9 @@ enum CastBinding {
 #[derive(Debug, Serialize)]
 struct SpeakerReport {
     name: String,
+    /// Product type and brand: "Mu-so Qb 2nd Generation", "Naim".
+    r#type: String,
+    brand: &'static str,
     kind: &'static str,
     id: String,
     host: String,
@@ -203,12 +210,10 @@ fn speaker_binding(
         }
         return SpeakerBinding::None("not bound");
     };
-    let name = input
+    let discovered = input
         .discovered
         .iter()
-        .find(|s| s.id.eq_ignore_ascii_case(&target.speaker_id))
-        .map(|s| s.name.clone())
-        .unwrap_or_default();
+        .find(|s| s.id.eq_ignore_ascii_case(&target.speaker_id));
     let polled = live.and_then(|l| l.polled_kind).is_some();
     let status = live.and_then(|l| l.speaker.as_ref());
     if !polled {
@@ -224,7 +229,12 @@ fn speaker_binding(
         ));
     }
     SpeakerBinding::Bound(SpeakerReport {
-        name,
+        name: discovered.map(|s| s.name.clone()).unwrap_or_default(),
+        r#type: discovered.map_or_else(
+            || product::generic_type(target.kind).to_string(),
+            product::product_type,
+        ),
+        brand: product::brand(target.kind),
         kind: target.kind.as_str(),
         id: target.speaker_id.clone(),
         host: target.host.clone(),
@@ -266,9 +276,10 @@ pub(crate) fn gather(
     discovered: &[DiscoveredSpeaker],
     speakers: &SpeakerManager,
     cast: &CastPlaybackManager,
+    registry: &ZoneRegistry,
 ) -> DiagnosisReport {
     let config = ZoneConfig::get();
-    let live = config
+    let live: HashMap<usize, ZoneLive> = config
         .players
         .iter()
         .map(|p| {
@@ -290,6 +301,14 @@ pub(crate) fn gather(
         cast_devices: &known_cast_devices(),
         live: &live,
     });
+    report.now_playing = live
+        .iter()
+        .filter_map(|(&id, live)| {
+            let speaker = live.speaker.as_ref().filter(|_| live.cast_radio.is_none());
+            let playing = NowPlaying::new(&registry.snapshot(Playerid(id)), speaker)?;
+            Some((id, playing))
+        })
+        .collect();
     report.services = ServicesInfo {
         qobuz: on_off(!config.qobuz_disabled),
         tunein: on_off(!config.tunein_disabled),
@@ -389,6 +408,8 @@ pub(crate) fn diagnosis_report(input: &DiagnosisInput) -> DiagnosisReport {
         .filter(|s| !is_bound(s, &targets))
         .map(|s| SpeakerReport {
             name: s.name.clone(),
+            r#type: product::product_type(s),
+            brand: product::brand(s.kind),
             kind: s.kind.as_str(),
             id: s.id.clone(),
             host: s.host.clone(),
@@ -432,6 +453,7 @@ pub(crate) fn diagnosis_report(input: &DiagnosisInput) -> DiagnosisReport {
         zones,
         unbound_speakers,
         cast_devices,
+        now_playing: BTreeMap::new(),
     }
 }
 
@@ -453,6 +475,7 @@ mod tests {
             id: id.into(),
             kind,
             name: name.into(),
+            model: String::new(),
             host: format!("host-{id}"),
         }
     }
@@ -513,7 +536,7 @@ mod tests {
         assert_eq!(v["audioserver"]["serial"], "504F94000002");
         assert_eq!(
             v["zones"][0]["speaker"],
-            json!({ "name": "Mu-so", "kind": "naim_stream800", "id": "muso", "host": "host-muso", "state": "on" })
+            json!({ "name": "Mu-so", "type": "Mu-so 2nd Generation", "brand": "Naim", "kind": "naim_stream800", "id": "muso", "host": "host-muso", "state": "on" })
         );
         assert_eq!(
             v["zones"][0]["cast_device"],

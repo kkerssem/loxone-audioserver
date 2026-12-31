@@ -30,8 +30,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tracing::{debug, warn};
 
-use super::{SpeakerBackend, SpeakerPower, SpeakerStatus};
-use crate::upnp::stream::{fetch_target, stream_relay, PlayedStream, RelayPolicy};
+use super::{SpeakerBackend, SpeakerPower, SpeakerStatus, StreamQuality};
+use crate::upnp::stream::{fetch_target, stream_quality, stream_relay, PlayedStream, RelayPolicy};
 use crate::upnp::{self, hms_seconds, transport_mode, xml_escape, xml_field};
 
 const CONTROL_PORT: u16 = super::discovery::KEF_LEGACY_PORT;
@@ -345,6 +345,7 @@ impl KefLegacy {
                 status.station_name = played.title.clone();
                 status.cover_url = played.cover_url.clone();
                 status.live = true;
+                status.quality = played.quality.clone();
                 status.position_s = 0;
                 status.station = Some(std::sync::Arc::new(played.station()));
             }
@@ -376,6 +377,25 @@ fn foreign_track(position: &str, status: &mut SpeakerStatus) {
         .and_then(|t| hms_seconds(&t))
         .and_then(|s| u32::try_from(s).ok())
         .unwrap_or(0);
+    status.quality = didl_quality(&meta);
+}
+
+/// Quality from the DIDL `<res>` of a track: its content type, `sampleFrequency`,
+/// `bitsPerSample` and `bitrate` (bytes per second, as UPnP defines it).
+fn didl_quality(meta: &str) -> Option<StreamQuality> {
+    let res = meta.split_once("<res ")?.1.split_once('>')?.0;
+    let attr = |name: &str| {
+        let value = res.split_once(&format!("{name}=\""))?.1;
+        value.split_once('"').map(|(value, _)| value)
+    };
+    let number = |name: &str| attr(name).and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+    let content_type = attr("protocolInfo")?.split(':').nth(2)?;
+    StreamQuality::from_codec(
+        content_type,
+        number("bitrate").saturating_mul(8) / 1000,
+        number("sampleFrequency"),
+        number("bitsPerSample"),
+    )
 }
 
 #[async_trait]
@@ -464,6 +484,7 @@ impl SpeakerBackend for KefLegacy {
             title,
             cover_url: resolved.cover_url.unwrap_or_default(),
             url,
+            quality: stream_quality(resolved.quality, &content_type),
             content_type,
         })
         .await
@@ -855,6 +876,11 @@ mod tests {
             "https://static.qobuz.com/images/covers/ix/xf/l600v9d6axfix_600.jpg"
         );
         assert_eq!(status.duration_s, 433);
+        let quality = status.quality.expect("quality").text();
+        assert_eq!(
+            (quality.label.as_str(), quality.detail.as_str()),
+            ("Hi-Res FLAC", "24-bit, 96 kHz")
+        );
 
         // Only a title (the fake below, or a bare DIDL): the rest stays empty.
         let mut status = SpeakerStatus::default();

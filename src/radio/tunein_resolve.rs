@@ -17,6 +17,8 @@ pub struct ResolvedRadioStream {
     pub content_type: String,
     pub audiopath: String,
     pub is_custom: bool,
+    /// What the station's directory entry says about the stream (TuneIn); `None` if unknown.
+    pub quality: Option<crate::speaker::StreamQuality>,
 }
 
 pub async fn resolve_radio_stream(path: &RadioAudiopath) -> Result<ResolvedRadioStream> {
@@ -31,6 +33,7 @@ pub async fn resolve_radio_stream(path: &RadioAudiopath) -> Result<ResolvedRadio
                 content_type: content_type_for_url(url),
                 audiopath: url.clone(),
                 is_custom: url.contains("custom:station") || !url.starts_with("tunein:"),
+                quality: None,
             })
         }
     }
@@ -65,6 +68,7 @@ async fn resolve_tunein_station(station_id: &str) -> Result<ResolvedRadioStream>
         content_type: content_type_for_url(&best.url),
         audiopath: ap,
         is_custom: false,
+        quality: crate::speaker::StreamQuality::from_codec(&best.media_type, best.bitrate, 0, 0),
     })
 }
 
@@ -81,6 +85,7 @@ async fn resolve_custom_station(id: &str) -> Result<ResolvedRadioStream> {
         content_type: content_type_for_url(&station.url),
         audiopath: super::audiopath::custom_station_audiopath(id),
         is_custom: true,
+        quality: None,
     })
 }
 

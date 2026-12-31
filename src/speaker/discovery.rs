@@ -34,6 +34,8 @@ pub struct DiscoveredSpeaker {
     pub id: String,
     pub kind: SpeakerKind,
     pub name: String,
+    /// Model as announced (`Mu-so Qb`); empty if not ([`super::product`]).
+    pub model: String,
     /// Current IP (or hostname) to reach the control API.
     pub host: String,
 }
@@ -63,6 +65,7 @@ pub fn parse_service(
             id,
             kind,
             name,
+            model: get("model").unwrap_or_default().to_string(),
             host,
         });
     }
@@ -74,6 +77,7 @@ pub fn parse_service(
             id,
             kind: SpeakerKind::Beo,
             name,
+            model: String::new(),
             host: resolved_host.to_string(),
         });
     }
@@ -91,6 +95,7 @@ pub fn parse_service(
             id,
             kind: SpeakerKind::KefLegacy,
             name: instance.to_string(),
+            model: model.to_string(),
             host: resolved_host.to_string(),
         });
     }
@@ -290,6 +295,7 @@ mod tests {
         .unwrap();
         assert_eq!(speaker.kind, SpeakerKind::NaimStream800);
         assert_eq!(speaker.name, "Mu-so Qb");
+        assert_eq!(speaker.model, "Mu-so Qb");
         assert_eq!(speaker.host, "192.168.50.207");
     }
 
@@ -378,12 +384,14 @@ mod tests {
             id: "b".into(),
             kind: SpeakerKind::KefLegacy,
             name: "Zeta".into(),
+            model: String::new(),
             host: "1".into(),
         };
         let b = DiscoveredSpeaker {
             id: "a".into(),
             kind: SpeakerKind::KefStream800,
             name: "Alpha".into(),
+            model: String::new(),
             host: "2".into(),
         };
         let merged = merge_discovered(vec![vec![a.clone(), b.clone()], vec![a.clone()]]);
@@ -420,6 +428,7 @@ mod tests {
             id: id.into(),
             kind: SpeakerKind::KefStream800,
             name: name.into(),
+            model: String::new(),
             host: host.into(),
         };
         let mut known = Vec::new();

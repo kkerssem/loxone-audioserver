@@ -33,6 +33,7 @@ use tracing::{error, info, warn};
 use crate::{
     app_config::AppConfig,
     config::{AudioserverConfigFile, Keep, ZoneBinding, ZoneConfig},
+    coordinator::DiagnosisReport,
     net_util::{header_host, is_ip_host},
     remote::IoCommand,
 };
@@ -287,15 +288,14 @@ async fn page() -> Html<&'static str> {
 }
 
 /// The coordinator's diagnosis report; `None` while it does not answer.
-async fn diagnosis(state: &AdminState) -> Option<Value> {
+async fn diagnosis(state: &AdminState) -> Option<DiagnosisReport> {
     let (reply, rx) = oneshot::channel();
     state
         .from_api
         .send(IoCommand::Diagnosis(reply))
         .await
         .ok()?;
-    let report = rx.await.ok()?;
-    Some(serde_json::to_value(report).unwrap_or(Value::Null))
+    rx.await.ok()
 }
 
 fn unavailable() -> Response {
@@ -309,7 +309,7 @@ fn unix_secs(time: SystemTime) -> u64 {
 }
 
 /// Everything the General and Zones tabs show.
-fn status_json(state: &AdminState, diagnosis: Value) -> Value {
+fn status_json(state: &AdminState, diagnosis: DiagnosisReport) -> Value {
     let (app_config, settings) = (&state.app_config, &state.settings);
     let file = AudioserverConfigFile::get();
     let ours = file
@@ -345,6 +345,7 @@ fn status_json(state: &AdminState, diagnosis: Value) -> Value {
             "tunein_enabled": !file.audioserver.tunein_disabled,
             "qobuz_browse_speaker": file.audioserver.qobuz_browse_speaker,
         },
+        "now_playing": diagnosis.now_playing,
         "diagnosis": diagnosis,
     })
 }
@@ -371,11 +372,7 @@ async fn set_zone(
         return unavailable();
     }
     match rx.await {
-        Ok(Ok(report)) => Json(status_json(
-            &state,
-            serde_json::to_value(report).unwrap_or(Value::Null),
-        ))
-        .into_response(),
+        Ok(Ok(report)) => Json(status_json(&state, report)).into_response(),
         Ok(Err(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
         Err(_) => unavailable(),
     }
@@ -393,11 +390,7 @@ async fn set_music(
         return unavailable();
     }
     match rx.await {
-        Ok(Ok(report)) => Json(status_json(
-            &state,
-            serde_json::to_value(report).unwrap_or(Value::Null),
-        ))
-        .into_response(),
+        Ok(Ok(report)) => Json(status_json(&state, report)).into_response(),
         Ok(Err(message)) => (StatusCode::BAD_REQUEST, message).into_response(),
         Err(_) => unavailable(),
     }
@@ -423,11 +416,7 @@ async fn rescan(State(state): State<AdminState>) -> Response {
         return unavailable();
     }
     match rx.await {
-        Ok(report) => Json(status_json(
-            &state,
-            serde_json::to_value(report).unwrap_or(Value::Null),
-        ))
-        .into_response(),
+        Ok(report) => Json(status_json(&state, report)).into_response(),
         Err(_) => unavailable(),
     }
 }

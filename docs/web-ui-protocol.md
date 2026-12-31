@@ -993,13 +993,13 @@ Example:
       {
         "zone": 1,
         "name": "Living",
-        "speaker": { "name": "Mu-so", "kind": "naim_stream800", "id": "…", "host": "10.0.0.20", "state": "on" },
+        "speaker": { "name": "Mu-so", "type": "Mu-so 2nd Generation", "brand": "Naim", "kind": "naim_stream800", "id": "…", "host": "10.0.0.20", "state": "on" },
         "cast_device": { "id": "…", "name": "Mu-so", "found": true },
         "playing": "playing from qobuz: Song - Artist"
       },
       { "zone": 2, "name": "Kitchen", "speaker": "not bound", "cast_device": "none (voice messages need cast_device_id; radio plays on the speaker, through Cast only for what it cannot play, such as HLS)", "playing": "nothing" }
     ],
-    "unbound_speakers": [ { "name": "LS60", "kind": "kef_stream800", "id": "…", "host": "10.0.0.21" } ],
+    "unbound_speakers": [ { "name": "LS60", "type": "LS60 Wireless", "brand": "KEF", "kind": "kef_stream800", "id": "…", "host": "10.0.0.21" } ],
     "cast_devices": [ { "name": "Mu-so", "id": "…", "host": "10.0.0.20", "zone": 1 } ]
   },
   "command": "audio/cfg/diagnosis"
